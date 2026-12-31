@@ -1,0 +1,428 @@
+@import "tailwindcss";
+@import "@fontsource/cormorant-garamond/500.css";
+@import "@fontsource/cormorant-garamond/600.css";
+@import "@fontsource/cormorant-garamond/700.css";
+@import "@fontsource/plus-jakarta-sans/400.css";
+@import "@fontsource/plus-jakarta-sans/500.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/quicksand/500.css";
+@import "@fontsource/quicksand/600.css";
+@import "@fontsource/quicksand/700.css";
+
+/* =========================================================
+   Salah Journal — Aesthetic Digital Planner Design System
+   Four Full Themes: Matcha | Baby Pink | Baby Blue | Coffee
+   ========================================================= */
+
+:root,
+[data-theme="matcha"] {
+  --bg-canvas: #f7f5ee;
+  --bg-surface: #fffefa;
+  --bg-surface-alt: #f1efe5;
+  --bg-sidebar: #f2f4ec;
+  --bg-hover: #eaf0e4;
+
+  --border-subtle: #dfe5d8;
+  --border-strong: #bcc9b3;
+
+  --text-primary: #2d382c;
+  --text-secondary: #5c6a5a;
+  --text-muted: #7d8a7b;
+  --text-on-accent: #fffefa;
+
+  --accent-primary: #5e825c;
+  --accent-primary-hover: #4b6c49;
+  --accent-secondary: #98b592;
+  --accent-soft: #e6efe2;
+  --accent-warm: #c9a66b;
+  --accent-warm-soft: #f6eedc;
+
+  --status-done: #567d54;
+  --status-done-soft: #e4efe2;
+  --status-missed: #b87462;
+  --status-missed-soft: #f7eae5;
+  --status-exempt: #9c8f7d;
+  --status-exempt-soft: #efeae2;
+  --status-pending: #8a9488;
+  --status-pending-soft: #edf0ea;
+  --status-unclassified: #d6d9ce;
+
+  --shadow-card: 0 2px 14px rgba(56, 74, 52, 0.05), 0 1px 2px rgba(56, 74, 52, 0.04);
+  --shadow-float: 0 12px 32px rgba(45, 56, 44, 0.12);
+  --dot-pattern: radial-gradient(rgba(94, 130, 92, 0.08) 1px, transparent 1px);
+}
+
+[data-theme="baby-pink"] {
+  --bg-canvas: #fdf7f9;
+  --bg-surface: #ffffff;
+  --bg-surface-alt: #f9eef2;
+  --bg-sidebar: #fbf1f5;
+  --bg-hover: #f6e4ec;
+
+  --border-subtle: #f1dce4;
+  --border-strong: #dfb8c7;
+
+  --text-primary: #3f2b33;
+  --text-secondary: #755864;
+  --text-muted: #987b87;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #c0708b;
+  --accent-primary-hover: #a75a74;
+  --accent-secondary: #e4a9be;
+  --accent-soft: #fae7ef;
+  --accent-warm: #d49c79;
+  --accent-warm-soft: #fbefe7;
+
+  --status-done: #b86884;
+  --status-done-soft: #f9e6ee;
+  --status-missed: #c4746a;
+  --status-missed-soft: #f9e8e6;
+  --status-exempt: #9c8a92;
+  --status-exempt-soft: #f2eaee;
+  --status-pending: #9a838c;
+  --status-pending-soft: #f4ecef;
+  --status-unclassified: #e6d7dd;
+
+  --shadow-card: 0 2px 14px rgba(145, 76, 102, 0.06), 0 1px 2px rgba(145, 76, 102, 0.04);
+  --shadow-float: 0 12px 32px rgba(105, 50, 72, 0.13);
+  --dot-pattern: radial-gradient(rgba(192, 112, 139, 0.08) 1px, transparent 1px);
+}
+
+[data-theme="baby-blue"] {
+  --bg-canvas: #f4f8fd;
+  --bg-surface: #ffffff;
+  --bg-surface-alt: #ecf3fb;
+  --bg-sidebar: #eef4fb;
+  --bg-hover: #e1ecf8;
+
+  --border-subtle: #d8e5f3;
+  --border-strong: #b2cae4;
+
+  --text-primary: #263547;
+  --text-secondary: #536880;
+  --text-muted: #778ca3;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #5984b4;
+  --accent-primary-hover: #466e9b;
+  --accent-secondary: #a2b2dc;
+  --accent-soft: #e3eef9;
+  --accent-warm: #8c84c8;
+  --accent-warm-soft: #eeecfa;
+
+  --status-done: #4f7eae;
+  --status-done-soft: #e2edf9;
+  --status-missed: #bf7870;
+  --status-missed-soft: #f8eae8;
+  --status-exempt: #8792a3;
+  --status-exempt-soft: #ebeef4;
+  --status-pending: #7e8fa3;
+  --status-pending-soft: #eaeff5;
+  --status-unclassified: #d5dfea;
+
+  --shadow-card: 0 2px 14px rgba(56, 92, 132, 0.06), 0 1px 2px rgba(56, 92, 132, 0.04);
+  --shadow-float: 0 12px 32px rgba(38, 53, 71, 0.13);
+  --dot-pattern: radial-gradient(rgba(89, 132, 180, 0.08) 1px, transparent 1px);
+}
+
+[data-theme="coffee"] {
+  --bg-canvas: #f6f1ea;
+  --bg-surface: #fdfbf8;
+  --bg-surface-alt: #efe7dc;
+  --bg-sidebar: #f1e9df;
+  --bg-hover: #e8ddd0;
+
+  --border-subtle: #e3d6c7;
+  --border-strong: #c8b29b;
+
+  --text-primary: #372820;
+  --text-secondary: #6c574a;
+  --text-muted: #8f7b6e;
+  --text-on-accent: #fdfbf8;
+
+  --accent-primary: #7a5741;
+  --accent-primary-hover: #624432;
+  --accent-secondary: #c59a73;
+  --accent-soft: #eee2d5;
+  --accent-warm: #b58456;
+  --accent-warm-soft: #f5eadc;
+
+  --status-done: #6f523e;
+  --status-done-soft: #ede1d4;
+  --status-missed: #b56a58;
+  --status-missed-soft: #f6e7e3;
+  --status-exempt: #97887b;
+  --status-exempt-soft: #eee9e3;
+  --status-pending: #8d7f74;
+  --status-pending-soft: #efeae4;
+  --status-unclassified: #dcd1c5;
+
+  --shadow-card: 0 2px 14px rgba(72, 48, 32, 0.06), 0 1px 2px rgba(72, 48, 32, 0.04);
+  --shadow-float: 0 12px 32px rgba(55, 40, 32, 0.14);
+  --dot-pattern: radial-gradient(rgba(122, 87, 65, 0.08) 1px, transparent 1px);
+}
+
+[data-contrast="high"] {
+  --text-primary: #141414;
+  --text-secondary: #2e2e2e;
+  --text-muted: #4a4a4a;
+  --border-subtle: #999999;
+  --border-strong: #555555;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background-color: var(--bg-canvas);
+    background-image: var(--dot-pattern);
+    background-size: 22px 22px;
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-journal {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+    letter-spacing: -0.01em;
+  }
+
+  .font-rounded {
+    font-family: 'Quicksand', 'Plus Jakarta Sans', sans-serif;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Safe area helpers for iPadOS / iOS standalone PWA */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-left {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.safe-right {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Journal Card Surface */
+.journal-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-card);
+}
+
+.journal-card-soft {
+  background-color: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+}
+
+/* Touch friendly buttons */
+.btn-primary {
+  background-color: var(--accent-primary);
+  color: var(--text-on-accent);
+  border-radius: 0.9rem;
+  min-height: 44px;
+  padding: 0.625rem 1.25rem;
+  font-weight: 600;
+  font-size: 0.925rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: background-color 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+  cursor: pointer;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-primary-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background-color: var(--accent-soft);
+  color: var(--accent-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.9rem;
+  min-height: 44px;
+  padding: 0.625rem 1.15rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: background-color 150ms ease, transform 120ms ease;
+  cursor: pointer;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.btn-ghost {
+  background-color: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.9rem;
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  font-weight: 500;
+  font-size: 0.875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: background-color 150ms ease, color 150ms ease;
+  cursor: pointer;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.journal-input {
+  width: 100%;
+  min-height: 44px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 0.85rem;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.95rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.journal-input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+
+/* Accessible Qaza Calendar Dots (distinct shapes/borders beyond color alone) */
+.qaza-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.qaza-dot-missed {
+  /* Empty hollow ring = outstanding Qaza */
+  background-color: transparent;
+  border: 1.5px solid var(--status-missed);
+}
+
+.qaza-dot-recovered,
+.qaza-dot-daily {
+  /* Solid filled circle = completed */
+  background-color: var(--status-done);
+  border: 1.5px solid var(--status-done);
+}
+
+.qaza-dot-exempt {
+  /* Muted diagonal/crossed square-pill = exempt (distinct shape beyond color) */
+  background-color: var(--status-exempt-soft);
+  border: 1px solid var(--status-exempt);
+  border-radius: 2px;
+}
+
+.qaza-dot-exempt::after {
+  content: "";
+  position: absolute;
+  inset: 2px 0;
+  border-top: 1.2px solid var(--status-exempt);
+  transform: rotate(-35deg);
+}
+
+.qaza-dot-unclassified {
+  /* Neutral muted dot */
+  background-color: var(--status-unclassified);
+  opacity: 0.65;
+}
+
+.qaza-dot-pending {
+  /* Dotted/dashed pending indicator */
+  background-color: var(--status-pending-soft);
+  border: 1px dotted var(--status-pending);
+}
+
+/* Reduced motion support */
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}

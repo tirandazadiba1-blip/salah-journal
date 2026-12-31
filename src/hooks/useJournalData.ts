@@ -1,0 +1,119 @@
+import { useMemo } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../db/database';
+import { evaluateAchievements } from '../services/achievementEngine';
+import { evaluateActiveGoal } from '../services/goalEngine';
+import { computeQazaSummary, computeYearSummaries } from '../services/monthSlots';
+import { getTodayDateKey } from '../utils/dates';
+
+export function useProfile() {
+  const result = useLiveQuery(async () => {
+    const p = await db.profile.get('primary');
+    return p ?? null;
+  }, []);
+  return {
+    profile: result ?? null,
+    isLoading: result === undefined,
+  };
+}
+
+export function useAllPrayerMonths() {
+  return useLiveQuery(() => db.prayerMonths.orderBy('monthKey').toArray(), []) ?? [];
+}
+
+export function useYearMonths(year: number | null) {
+  return (
+    useLiveQuery(async () => {
+      if (year === null) return [];
+      const rows = await db.prayerMonths.where('year').equals(year).toArray();
+      return rows.sort((a, b) => a.month - b.month);
+    }, [year]) ?? []
+  );
+}
+
+export function useMonthRecord(monthKey: string | null) {
+  return useLiveQuery(async () => {
+    if (!monthKey) return null;
+    return (await db.prayerMonths.get(monthKey)) ?? null;
+  }, [monthKey]);
+}
+
+export function useGoalSettings() {
+  return useLiveQuery(async () => (await db.goalSettings.get('primary')) ?? null, []);
+}
+
+export function useExemptions() {
+  return (
+    useLiveQuery(() => db.exemptions.orderBy('startDate').reverse().toArray(), []) ?? []
+  );
+}
+
+export function useQazaTransactions() {
+  return (
+    useLiveQuery(() => db.qazaTransactions.orderBy('createdAt').reverse().toArray(), []) ??
+    []
+  );
+}
+
+export function useEarnedAchievements() {
+  return useLiveQuery(() => db.earnedAchievements.toArray(), []) ?? [];
+}
+
+export function useBalanceSnapshots() {
+  return (
+    useLiveQuery(() => db.balanceSnapshots.orderBy('dateKey').toArray(), []) ?? []
+  );
+}
+
+export function useHistoricalAdjustments() {
+  return (
+    useLiveQuery(
+      () => db.historicalAdjustments.orderBy('createdAt').reverse().limit(40).toArray(),
+      []
+    ) ?? []
+  );
+}
+
+export function useJournalOverview() {
+  const { profile, isLoading } = useProfile();
+  const months = useAllPrayerMonths();
+  const goalSettings = useGoalSettings();
+  const transactions = useQazaTransactions();
+  const earnedAchievements = useEarnedAchievements();
+  const todayKey = getTodayDateKey();
+
+  const summary = useMemo(() => computeQazaSummary(months), [months]);
+  const yearSummaries = useMemo(() => computeYearSummaries(months), [months]);
+
+  const activeGoal = useMemo(
+    () => evaluateActiveGoal(goalSettings ?? null, summary.outstandingByPrayer, todayKey),
+    [goalSettings, summary.outstandingByPrayer, todayKey]
+  );
+
+  const achievementProgress = useMemo(() => {
+    if (!profile) return [];
+    return evaluateAchievements({
+      summary,
+      months,
+      transactions,
+      goalSettings: goalSettings ?? null,
+      trackingStartDate: profile.trackingStartDate,
+      todayDateKey: todayKey,
+      existingEarned: earnedAchievements,
+    }).progress;
+  }, [profile, summary, months, transactions, goalSettings, todayKey, earnedAchievements]);
+
+  return {
+    profile,
+    isLoading,
+    months,
+    summary,
+    yearSummaries,
+    goalSettings: goalSettings ?? null,
+    activeGoal,
+    transactions,
+    earnedAchievements,
+    achievementProgress,
+    todayKey,
+  };
+}
