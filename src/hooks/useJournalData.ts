@@ -92,6 +92,10 @@ export function useAdhkarFavorites() {
   return useLiveQuery(() => db.adhkarFavorites.toArray(), []) ?? [];
 }
 
+export function useAdhkarRoutine() {
+  return useLiveQuery(() => db.adhkarRoutine.orderBy('order').toArray(), []) ?? [];
+}
+
 export function useCustomDhikrItems() {
   return useLiveQuery(() => db.customDhikr.orderBy('createdAt').reverse().toArray(), []) ?? [];
 }
@@ -140,6 +144,7 @@ export function useJournalOverview() {
   const transactions = useQazaTransactions();
   const earnedAchievements = useEarnedAchievements();
   const adhkarLogs = useAdhkarLogs();
+  const adhkarRoutine = useAdhkarRoutine();
   const customDhikrLogs = useCustomDhikrLogs();
   const quranSessions = useQuranSessions();
   const quranProgress = useQuranProgress();
@@ -195,9 +200,11 @@ export function useJournalOverview() {
       todayDateKey: todayKey,
       existingEarned: earnedAchievements,
       adhkarLogs,
+      adhkarRoutine,
       customDhikrLogs,
       quranSessions,
       quranProgress,
+      quranSettings,
       xpTransactions,
     }).progress;
   }, [
@@ -209,9 +216,11 @@ export function useJournalOverview() {
     todayKey,
     earnedAchievements,
     adhkarLogs,
+    adhkarRoutine,
     customDhikrLogs,
     quranSessions,
     quranProgress,
+    quranSettings,
     xpTransactions,
   ]);
 
@@ -226,6 +235,7 @@ export function useJournalOverview() {
     transactions,
     earnedAchievements,
     adhkarLogs,
+    adhkarRoutine,
     customDhikrLogs,
     quranSessions,
     quranProgress,

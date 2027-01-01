@@ -69,6 +69,7 @@ const ALL_TABLES = () => [
   db.appMetadata,
   db.adhkarLogs,
   db.adhkarFavorites,
+  db.adhkarRoutine,
   db.customDhikr,
   db.customDhikrLogs,
   db.quranSessions,

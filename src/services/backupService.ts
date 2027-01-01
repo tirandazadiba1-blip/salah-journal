@@ -40,6 +40,7 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     appMetadata,
     adhkarLogs,
     adhkarFavorites,
+    adhkarRoutine,
     customDhikr,
     customDhikrLogs,
     quranSessions,
@@ -61,6 +62,7 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     db.appMetadata.toArray(),
     db.adhkarLogs.toArray(),
     db.adhkarFavorites.toArray(),
+    db.adhkarRoutine.toArray(),
     db.customDhikr.toArray(),
     db.customDhikrLogs.toArray(),
     db.quranSessions.toArray(),
@@ -100,6 +102,7 @@ export async function createBackupPayload(): Promise<BackupPayload> {
       appMetadata,
       adhkarLogs,
       adhkarFavorites,
+      adhkarRoutine,
       customDhikr,
       customDhikrLogs,
       quranSessions,
@@ -190,6 +193,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
       appMetadata: Array.isArray(data.appMetadata) ? data.appMetadata : [],
       adhkarLogs: Array.isArray(data.adhkarLogs) ? data.adhkarLogs : [],
       adhkarFavorites: Array.isArray(data.adhkarFavorites) ? data.adhkarFavorites : [],
+      adhkarRoutine: Array.isArray(data.adhkarRoutine) ? data.adhkarRoutine : [],
       customDhikr: Array.isArray(data.customDhikr) ? data.customDhikr : [],
       customDhikrLogs: Array.isArray(data.customDhikrLogs) ? data.customDhikrLogs : [],
       quranSessions: Array.isArray(data.quranSessions) ? data.quranSessions : [],
@@ -249,6 +253,7 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
       db.appMetadata,
       db.adhkarLogs,
       db.adhkarFavorites,
+      db.adhkarRoutine,
       db.customDhikr,
       db.customDhikrLogs,
       db.quranSessions,
@@ -272,6 +277,7 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         db.appMetadata.clear(),
         db.adhkarLogs.clear(),
         db.adhkarFavorites.clear(),
+        db.adhkarRoutine.clear(),
         db.customDhikr.clear(),
         db.customDhikrLogs.clear(),
         db.quranSessions.clear(),
@@ -329,6 +335,8 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         await db.adhkarLogs.bulkPut(payload.data.adhkarLogs);
       if (payload.data.adhkarFavorites && payload.data.adhkarFavorites.length > 0)
         await db.adhkarFavorites.bulkPut(payload.data.adhkarFavorites);
+      if (payload.data.adhkarRoutine && payload.data.adhkarRoutine.length > 0)
+        await db.adhkarRoutine.bulkPut(payload.data.adhkarRoutine);
       if (payload.data.customDhikr && payload.data.customDhikr.length > 0)
         await db.customDhikr.bulkPut(payload.data.customDhikr);
       if (payload.data.customDhikrLogs && payload.data.customDhikrLogs.length > 0)

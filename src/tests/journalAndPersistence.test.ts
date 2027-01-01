@@ -236,10 +236,10 @@ describe('Journal Service, IndexedDB Persistence, Achievements & Backup', () => 
     });
     v1.close();
 
-    // Open with v5 SalahJournalDatabase -> triggers v1->v2->v3->v4->v5 upgrades cleanly!
-    const v5 = new SalahJournalDatabase(migName);
-    await v5.open();
-    const migrated = await v5.profile.get('primary');
+    // Open with v6 SalahJournalDatabase -> triggers v1->v2->v3->v4->v5->v6 upgrades cleanly!
+    const v6 = new SalahJournalDatabase(migName);
+    await v6.open();
+    const migrated = await v6.profile.get('primary');
     expect(migrated?.name).toBe('Nadia');
     expect(migrated?.reducedMotion).toBe(false);
     expect(migrated?.highContrast).toBe(false);
@@ -253,11 +253,12 @@ describe('Journal Service, IndexedDB Persistence, Achievements & Backup', () => 
       adhkar: true,
       quran: true,
     });
-    const qSettings = await v5.quranSettings.get('primary');
+    const qSettings = await v6.quranSettings.get('primary');
     expect(qSettings?.dailyAyahGoal).toBe(10);
-    const meta = await v5.appMetadata.get('schemaVersion');
-    expect(meta?.value).toBe('5');
+    expect(await v6.adhkarRoutine.toArray()).toEqual([]);
+    const meta = await v6.appMetadata.get('schemaVersion');
+    expect(meta?.value).toBe('6');
 
-    await v5.delete();
+    await v6.delete();
   });
 });

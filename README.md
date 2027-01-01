@@ -15,7 +15,7 @@ A calm, ad-free, privacy-first digital journal for daily Salah tracking, Qaza re
   - **Today Mode:** Five daily Salah prayers, one-tap **Menstruation** toggle (auto-exempts remaining prayers across days without affecting Qaza or streaks, preserves already completed prayers, awards +5 daily check-in XP), and clean Pending/Done/Missed controls.
   - **Qaza Mode:** Direct one-tap `+1` and `−` undo counters for Fajr, Dhuhr, Asr, Maghrib, and Isha plus **Log all five Qaza prayers**, automatically filling your oldest outstanding historical calendar dots.
   - **Adhkar Mode:** Compact checklist with circular one-tap completion controls and an **Expanded Adhkar Reading Sheet** (bottom sheet on mobile, dialog on iPad/desktop) with adjustable Arabic text size, transliteration, translation, verified Hadith link, and pinned counter.
-- **Strict Religious Content Accuracy:** Every built-in Adhkar and Sunnah remembrance is sourced exclusively from **Sahih al-Bukhari** and **Sahih Muslim** (with Quranic verses verified directly against the Quran), including diacritized Arabic, transliteration, translation, exact reference numbers, direct `sunnah.com` links, and narration-backed repetition counts only.
+- **Comprehensive Adhkar & Dua Library + My Daily Adhkar:** 56 verified remembrances and Duas organized across **17 categories** (including **Protection** with 5 subcategories: Evil, Sihr/Magic, Shaytan, Harm & Calamities, and the Evil Eye; plus Rizq, Knowledge, Imaan, Forgiveness, Gratitude, Patience, Distress, Health, Guidance, Family, and General Remembrance). Sourced exclusively from **The Quran**, **Sahih al-Bukhari**, and **Sahih Muslim**. Users explicitly pick which Adhkar to add to **My Daily Adhkar** with custom schedules, ordering, and clearly distinguished personal repetition goals.
 - **Custom Dhikr & Digital Tasbih:** Unlimited personal Dhikr counters (clearly separated from verified Hadith counts) with a full-focus circular Digital Tasbih counter.
 - **Complete Interactive Quran Reader:**
   - All **114 Surahs**, **30 Juz**, and **6,236 Ayahs** with verified Uthmani Arabic text rendered in locally bundled **Amiri Quran**, published English translations (**Saheeh International**, **M.A.S. Abdel Haleem**, **M. Pickthall**, **A. Yusuf Ali**), word-by-word transliteration, verified **Tajweed** annotations with accessible pattern + color legend, and **Tafsir Ibn Kathir (Abridged — Darussalam English Edition)**.
@@ -24,7 +24,7 @@ A calm, ad-free, privacy-first digital journal for daily Salah tracking, Qaza re
   - **Quran Dashboard, Goals, Streaks, Bookmarks & Timer:** Daily Ayah goal (`5`, `10`, `20`, custom), confirmed Ayah progress (never auto-marked on display/playback), unique vs. reread tracking, local-date streaks, bookmarks & personal notes, integrated reading timer + physical Mushaf logging, and 9 Quran achievement stickers.
   - See [docs/QURAN_SOURCES_AND_VERIFICATION.md](docs/QURAN_SOURCES_AND_VERIFICATION.md) for the complete Source & Licensing Manifest and Religious Verification Report.
 - **Compact Qaza Journal & Goal Planner:** Expandable lazy-loaded year sections with persistent collapse state, compact 12-month 5-dot grids, individual day editing, and transparent offline goal projections showing exact remaining years, months, and days.
-- **Unified Habit XP, Peaceful Levels & 34 Collectible Stickers:** Auto-saved XP ledger (Salah, Qaza, Adhkar, Custom Dhikr, Quran reading & milestones, daily self-care check-in) progressing from *Little Seed* to *Radiant Garden*, with 34 original SVG stickers. XP is explicitly presented as a habit-tracking metric only.
+- **Unified Habit XP, Peaceful Levels & 68 Collectible Stickers:** Auto-saved XP ledger progressing from *Little Seed* to *Radiant Garden*, with **68 original SVG stickers** organized into 7 album categories (*Daily Salah*, *Qaza Journey*, *Adhkar & Dhikr*, *Quran Reading*, *Consistency*, *Personal Goals*, and *XP Milestones*). Stickers and XP are explicitly presented as habit-tracking metrics only, never divine rewards.
 - **Optional Encrypted Google Drive Sync & JSON Backup:** Sign in with Google (`drive.file` scope) to sync an AES-256-GCM encrypted backup inside your personal `Salah Journal` folder with conflict-safe cross-device merging, plus manual JSON export/import anytime.
 - **Four Full Aesthetic Themes:** **Matcha**, **Baby Pink**, **Baby Blue**, and **Coffee** — switch anytime without modifying records.
 
@@ -33,7 +33,7 @@ A calm, ad-free, privacy-first digital journal for daily Salah tracking, Qaza re
 ## Technology Stack
 
 - **Frontend:** React 19, TypeScript (strict mode), Vite 6, Tailwind CSS v4
-- **Local Persistence & Sync:** IndexedDB via Dexie.js (schema v5 with safe v1 → v2 → v3 → v4 → v5 migrations), Web Crypto API (`AES-GCM-256` + `PBKDF2-SHA256`), Google Identity Services OAuth 2.0 + Drive v3 (`drive.file`)
+- **Local Persistence & Sync:** IndexedDB via Dexie.js (schema v6 with safe v1 → v2 → v3 → v4 → v5 → v6 migrations), Web Crypto API (`AES-GCM-256` + `PBKDF2-SHA256`), Google Identity Services OAuth 2.0 + Drive v3 (`drive.file`)
 - **State, Routing & Charts:** Zustand, React Router (`HashRouter`), Recharts, Lucide React, Motion (`motion/react`), locally bundled `@fontsource` fonts
 - **Dates & PWA:** `date-fns`, `vite-plugin-pwa` (Workbox offline app-shell caching)
 - **Testing & CI/CD:** Vitest, React Testing Library, `fake-indexeddb`, Playwright (Desktop Chrome, Desktop Edge, WebKit iPad Portrait, WebKit iPad Landscape, Mobile), GitHub Actions, GitHub Pages
@@ -61,7 +61,7 @@ End users never enter OAuth credentials in the app. To enable **Continue with Go
 
 ```bash
 npm run typecheck      # Strict TypeScript check
-npm test               # 52 Vitest unit & integration tests
+npm test               # 55 Vitest unit & integration tests
 npm run build          # Production PWA build + Workbox service worker
 npx playwright test    # 10 E2E & offline tests across Chrome, Edge, iPad & Mobile
 ```

@@ -1,60 +1,98 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  BookmarkCheck,
+  BookmarkPlus,
   BookMarked,
   Check,
   ChevronRight,
   Heart,
+  Library,
   Minus,
   Plus,
   RotateCcw,
+  Search,
+  Settings2,
+  Shield,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ADHKAR_CATEGORIES,
   VERIFIED_ADHKAR,
   getAdhkarByCategory,
+  getAdhkarById,
+  getPopulatedAdhkarCategories,
 } from '../../data/verifiedAdhkar';
 import type {
   AdhkarCategory,
+  AdhkarRoutineSchedule,
+  AdhkarSubcategory,
   CustomDhikrItem,
+  DailyAdhkarRoutineItem,
   VerifiedAdhkarItem,
 } from '../../domain/types';
 import {
   useAdhkarFavorites,
   useAdhkarLogs,
+  useAdhkarRoutine,
   useCustomDhikrItems,
   useCustomDhikrLogs,
 } from '../../hooks/useJournalData';
 import {
+  addAdhkarToRoutine,
   createCustomDhikr,
   deleteCustomDhikr,
+  isRoutineItemScheduledForDate,
+  removeAdhkarFromRoutine,
+  reorderAdhkarRoutineItem,
   toggleAdhkarCompleteAll,
   toggleAdhkarFavorite,
   updateAdhkarCount,
+  updateAdhkarRoutineItem,
   updateCustomDhikrCount,
 } from '../../services/ibadahService';
-import { scheduleDebouncedSync } from '../../services/syncManager';
+import { recordSyncDeletion, scheduleDebouncedSync } from '../../services/syncManager';
 import { useAppStore } from '../../state/useAppStore';
 import { getTodayDateKey } from '../../utils/dates';
 import { AdhkarReadingSheet } from './AdhkarReadingSheet';
 
-type PageSection = 'adhkar' | 'custom';
+type PageSection = 'routine' | 'library' | 'custom';
+type RoutineFilter = 'due-today' | 'all' | 'morning' | 'evening' | 'after-salah' | 'weekly';
+
+const SCHEDULE_LABELS: Record<AdhkarRoutineSchedule, string> = {
+  daily: 'Every Day',
+  morning: 'Morning',
+  evening: 'Evening',
+  'after-salah': 'After Salah',
+  weekly: 'Specific Days',
+};
+
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const AdhkarPage: React.FC = () => {
   const todayKey = getTodayDateKey();
   const adhkarLogs = useAdhkarLogs();
   const favorites = useAdhkarFavorites();
+  const routineItems = useAdhkarRoutine();
   const customItems = useCustomDhikrItems();
   const customLogs = useCustomDhikrLogs();
   const { enqueueCelebrations, pushToast } = useAppStore();
 
-  const [section, setSection] = useState<PageSection>('adhkar');
+  const populatedCategories = useMemo(() => getPopulatedAdhkarCategories(), []);
+
+  // Default to Adhkar Library so new users can browse immediately, or switch to My Daily Adhkar
+  const [section, setSection] = useState<PageSection>('library');
+  const [routineFilter, setRoutineFilter] = useState<RoutineFilter>('due-today');
+  const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
+
   const [selectedCategory, setSelectedCategory] = useState<AdhkarCategory | 'favorites'>(
     'morning'
   );
+  const [selectedSubcategory, setSelectedSubcategory] = useState<AdhkarSubcategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null);
 
   // Custom Dhikr creation form
@@ -69,9 +107,10 @@ export const AdhkarPage: React.FC = () => {
   // Active Digital Tasbih modal
   const [tasbihItem, setTasbihItem] = useState<CustomDhikrItem | null>(null);
 
-  const favSet = useMemo(
-    () => new Set(favorites.map((f) => f.adhkarId)),
-    [favorites]
+  const favSet = useMemo(() => new Set(favorites.map((f) => f.adhkarId)), [favorites]);
+  const routineMap = useMemo(
+    () => new Map<string, DailyAdhkarRoutineItem>(routineItems.map((r) => [r.adhkarId, r])),
+    [routineItems]
   );
 
   const todayLogByAdhkar = useMemo(() => {
@@ -93,32 +132,84 @@ export const AdhkarPage: React.FC = () => {
     return map;
   }, [customItems, customLogs, todayKey]);
 
-  const displayedAdhkar = useMemo(() => {
+  const currentCategoryMeta = useMemo(
+    () =>
+      selectedCategory === 'favorites'
+        ? null
+        : populatedCategories.find((c) => c.id === selectedCategory) ?? null,
+    [populatedCategories, selectedCategory]
+  );
+
+  // Filtered Library items
+  const displayedLibraryAdhkar = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      return VERIFIED_ADHKAR.filter(
+        (a) =>
+          a.title.toLowerCase().includes(q) ||
+          a.translation.toLowerCase().includes(q) ||
+          a.transliteration.toLowerCase().includes(q) ||
+          a.sourceCollection.toLowerCase().includes(q) ||
+          a.referenceNumber.toLowerCase().includes(q)
+      );
+    }
     if (selectedCategory === 'favorites') {
       return VERIFIED_ADHKAR.filter((a) => favSet.has(a.id));
     }
-    return getAdhkarByCategory(selectedCategory);
-  }, [selectedCategory, favSet]);
+    return getAdhkarByCategory(selectedCategory, selectedSubcategory);
+  }, [searchQuery, selectedCategory, selectedSubcategory, favSet]);
+
+  // Filtered My Daily Adhkar Routine items
+  const displayedRoutineEntries = useMemo(() => {
+    return routineItems
+      .map((routine) => ({
+        routine,
+        item: getAdhkarById(routine.adhkarId),
+      }))
+      .filter(
+        (entry): entry is { routine: DailyAdhkarRoutineItem; item: VerifiedAdhkarItem } =>
+          Boolean(entry.item)
+      )
+      .filter(({ routine }) => {
+        if (routineFilter === 'all') return true;
+        if (routineFilter === 'due-today') {
+          return isRoutineItemScheduledForDate(routine, todayKey);
+        }
+        return routine.schedule === routineFilter;
+      });
+  }, [routineItems, routineFilter, todayKey]);
+
+  const activeListForSheet = useMemo(() => {
+    if (section === 'routine') {
+      return displayedRoutineEntries.map((e) => e.item);
+    }
+    return displayedLibraryAdhkar;
+  }, [section, displayedRoutineEntries, displayedLibraryAdhkar]);
 
   const activeSheetIndex = useMemo(
-    () => displayedAdhkar.findIndex((a) => a.id === activeSheetId),
-    [displayedAdhkar, activeSheetId]
+    () => activeListForSheet.findIndex((a) => a.id === activeSheetId),
+    [activeListForSheet, activeSheetId]
   );
 
   const activeSheetItem: VerifiedAdhkarItem | null =
-    activeSheetIndex >= 0 ? displayedAdhkar[activeSheetIndex]! : null;
+    activeSheetIndex >= 0
+      ? activeListForSheet[activeSheetIndex]!
+      : activeSheetId
+        ? getAdhkarById(activeSheetId) ?? null
+        : null;
 
   const categoryProgress = useMemo(() => {
     const map = new Map<AdhkarCategory, { done: number; total: number }>();
-    for (const cat of ADHKAR_CATEGORIES) {
+    for (const cat of populatedCategories) {
       const items = getAdhkarByCategory(cat.id);
-      const done = items.filter(
-        (a) => (todayLogByAdhkar.get(a.id) ?? 0) >= a.prescribedCount
-      ).length;
+      const done = items.filter((a) => {
+        const target = routineMap.get(a.id)?.personalTargetCount ?? a.prescribedCount;
+        return (todayLogByAdhkar.get(a.id) ?? 0) >= target;
+      }).length;
       map.set(cat.id, { done, total: items.length });
     }
     return map;
-  }, [todayLogByAdhkar]);
+  }, [populatedCategories, todayLogByAdhkar, routineMap]);
 
   const handleTapAdhkar = async (adhkarId: string, delta: number) => {
     const res = await updateAdhkarCount(adhkarId, delta, todayKey);
@@ -126,7 +217,7 @@ export const AdhkarPage: React.FC = () => {
     if (res.justCompletedCollection) {
       pushToast({
         title: 'Collection Completed! (+20 bonus XP)',
-        description: 'MashaAllah — every verified Adhkar in this collection is done for today.',
+        description: 'MashaAllah — every verified Adhkar in this category is done for today.',
       });
     }
     if (res.newlyUnlocked.length > 0) {
@@ -140,10 +231,40 @@ export const AdhkarPage: React.FC = () => {
     if (res.justCompletedCollection) {
       pushToast({
         title: 'Collection Completed! (+20 bonus XP)',
-        description: 'Every verified Adhkar in this collection is complete for today.',
+        description: 'Every verified Adhkar in this category is complete for today.',
       });
     }
     if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
+  };
+
+  const handleToggleRoutine = async (adhkarId: string) => {
+    const exists = routineMap.has(adhkarId);
+    if (exists) {
+      await removeAdhkarFromRoutine(adhkarId);
+      await recordSyncDeletion('adhkarRoutine', adhkarId);
+      scheduleDebouncedSync();
+      if (editingRoutineId === adhkarId) setEditingRoutineId(null);
+      pushToast({
+        title: 'Removed from My Daily Adhkar',
+        description: 'Still available anytime in the Adhkar Library.',
+      });
+    } else {
+      const res = await addAdhkarToRoutine(adhkarId, { todayKey });
+      scheduleDebouncedSync();
+      if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
+      pushToast({
+        title: 'Added to My Daily Adhkar',
+        description: 'Now pinned in your personal daily routine and Home dashboard.',
+      });
+    }
+  };
+
+  const handleToggleFavorite = async (adhkarId: string) => {
+    const added = await toggleAdhkarFavorite(adhkarId);
+    if (!added) {
+      await recordSyncDeletion('adhkarFavorites', adhkarId);
+    }
+    scheduleDebouncedSync();
   };
 
   const handleCreateCustom = async (e: React.FormEvent) => {
@@ -167,11 +288,7 @@ export const AdhkarPage: React.FC = () => {
     pushToast({ title: 'Custom Dhikr created', description: 'Saved automatically.' });
   };
 
-  const handleCustomTap = async (
-    dhikrId: string,
-    delta: number,
-    reset = false
-  ) => {
+  const handleCustomTap = async (dhikrId: string, delta: number, reset = false) => {
     const { newlyUnlocked } = await updateCustomDhikrCount(dhikrId, delta, {
       reset,
       todayKey,
@@ -180,37 +297,78 @@ export const AdhkarPage: React.FC = () => {
     if (newlyUnlocked.length > 0) enqueueCelebrations(newlyUnlocked);
   };
 
+  const dueTodayCount = useMemo(
+    () => routineItems.filter((r) => isRoutineItemScheduledForDate(r, todayKey)).length,
+    [routineItems, todayKey]
+  );
+
+  const dueTodayCompleted = useMemo(
+    () =>
+      routineItems.filter((r) => {
+        if (!isRoutineItemScheduledForDate(r, todayKey)) return false;
+        const item = getAdhkarById(r.adhkarId);
+        if (!item) return false;
+        const target = r.personalTargetCount ?? item.prescribedCount;
+        return (todayLogByAdhkar.get(r.adhkarId) ?? 0) >= target;
+      }).length,
+    [routineItems, todayKey, todayLogByAdhkar]
+  );
+
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl sm:text-4xl font-bold leading-tight flex items-center gap-2.5">
             <BookMarked className="w-7 h-7 text-[var(--accent-primary)] shrink-0" />
-            Adhkar &amp; Dhikr
+            Adhkar &amp; Dua Library
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Verified remembrances exclusively from <strong>Sahih al-Bukhari</strong> and{' '}
-            <strong>Sahih Muslim</strong>. Tap the circle to check off, or tap any card to read and count.
+            Strictly verified from <strong>The Quran</strong>, <strong>Sahih al-Bukhari</strong>, and{' '}
+            <strong>Sahih Muslim</strong>. Add any Dua to <strong>My Daily Adhkar</strong> to build your personal routine.
           </p>
         </div>
 
-        <div className="inline-flex rounded-2xl bg-[var(--bg-surface-alt)] p-1 border border-[var(--border-subtle)] self-start">
+        {/* 3 Clean Section Tabs */}
+        <div
+          className="inline-flex flex-wrap rounded-2xl bg-[var(--bg-surface-alt)] p-1 border border-[var(--border-subtle)] self-start"
+          role="tablist"
+          aria-label="Adhkar sections"
+        >
           <button
             type="button"
-            onClick={() => setSection('adhkar')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-              section === 'adhkar'
+            role="tab"
+            aria-selected={section === 'routine'}
+            onClick={() => setSection('routine')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${
+              section === 'routine'
                 ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
                 : 'text-[var(--text-secondary)]'
             }`}
           >
-            Verified Adhkar
+            <BookmarkCheck className="w-3.5 h-3.5" />
+            My Daily Adhkar ({routineItems.length})
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={section === 'library'}
+            onClick={() => setSection('library')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${
+              section === 'library'
+                ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <Library className="w-3.5 h-3.5" />
+            Adhkar Library ({VERIFIED_ADHKAR.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'custom'}
             onClick={() => setSection('custom')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
               section === 'custom'
                 ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
                 : 'text-[var(--text-secondary)]'
@@ -221,152 +379,661 @@ export const AdhkarPage: React.FC = () => {
         </div>
       </div>
 
-      {section === 'adhkar' ? (
-        <>
-          {/* Category Pills */}
-          <div className="flex flex-wrap gap-2">
-            {ADHKAR_CATEGORIES.map((cat) => {
-              const prog = categoryProgress.get(cat.id) ?? { done: 0, total: 0 };
-              const active = selectedCategory === cat.id;
-              const allDone = prog.total > 0 && prog.done === prog.total;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-2xl text-xs font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
-                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  <span>{cat.title}</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-rounded ${
-                      active
-                        ? 'bg-white/20 text-white'
-                        : allDone
-                          ? 'bg-[var(--status-done-soft)] text-[var(--status-done)]'
-                          : 'bg-[var(--bg-surface-alt)] text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {prog.done}/{prog.total}
-                  </span>
-                </button>
-              );
-            })}
-
+      {/* ======================================= */}
+      {/* TAB 1: MY DAILY ADHKAR (PERSONALIZED)   */}
+      {/* ======================================= */}
+      {section === 'routine' && (
+        <div className="space-y-4">
+          <div className="journal-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+                Your Personal Routine
+              </p>
+              <h2 className="text-2xl font-bold leading-tight">My Daily Adhkar</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                {routineItems.length === 0
+                  ? 'Choose only the Adhkar and Duas you wish to recite regularly — nothing is added automatically.'
+                  : `${dueTodayCompleted} of ${dueTodayCount} scheduled for today completed.`}
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => setSelectedCategory('favorites')}
-              className={`min-h-[40px] px-3.5 py-2 rounded-2xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                selectedCategory === 'favorites'
-                  ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-              }`}
+              onClick={() => setSection('library')}
+              className="btn-secondary !min-h-[40px] text-xs shrink-0"
             >
-              <Heart className="w-3.5 h-3.5" />
-              Favourites ({favSet.size})
+              <BookmarkPlus className="w-4 h-4" /> Browse Library to Add
             </button>
           </div>
 
-          {/* Spacious 2-Column Compact Adhkar Checklist on iPad / Desktop */}
-          {displayedAdhkar.length === 0 ? (
-            <div className="journal-card p-8 text-center space-y-2">
-              <Heart className="w-7 h-7 text-[var(--accent-primary)] mx-auto opacity-60" />
-              <p className="font-semibold">No favourite Adhkar saved yet</p>
+          {routineItems.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'due-today', label: `Due Today (${dueTodayCount})` },
+                  { id: 'all', label: `All Routine (${routineItems.length})` },
+                  { id: 'morning', label: 'Morning' },
+                  { id: 'evening', label: 'Evening' },
+                  { id: 'after-salah', label: 'After Salah' },
+                  { id: 'weekly', label: 'Specific Days' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setRoutineFilter(f.id)}
+                  className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    routineFilter === f.id
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {routineItems.length === 0 ? (
+            <div className="journal-card p-8 text-center space-y-3">
+              <BookmarkPlus className="w-8 h-8 text-[var(--accent-primary)] mx-auto opacity-70" />
+              <h3 className="text-xl font-bold">Build Your Personal Daily Routine</h3>
+              <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                Your daily checklist stays calm and uncluttered. Open the <strong>Adhkar Library</strong> and tap <strong>Add to My Daily Adhkar</strong> on any verified remembrance or Dua you want in your routine.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSection('library')}
+                className="btn-primary !min-h-[42px] text-xs"
+              >
+                <Library className="w-4 h-4" /> Explore Verified Adhkar Library
+              </button>
+            </div>
+          ) : displayedRoutineEntries.length === 0 ? (
+            <div className="journal-card p-6 text-center space-y-1">
+              <p className="font-semibold text-sm">No routine items match this schedule filter</p>
               <p className="text-xs text-[var(--text-muted)]">
-                Open any Adhkar card and tap the heart icon to pin it here.
+                Switch to &ldquo;All Routine&rdquo; to view or adjust your scheduled Adhkar.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {displayedAdhkar.map((item) => {
+            <div className="space-y-3">
+              {displayedRoutineEntries.map(({ routine, item }, idx) => {
+                const effectiveTarget = Math.max(
+                  1,
+                  routine.personalTargetCount ?? item.prescribedCount
+                );
                 const count = todayLogByAdhkar.get(item.id) ?? 0;
-                const completed = count >= item.prescribedCount;
-                const isFav = favSet.has(item.id);
-                const pct = Math.min(100, Math.round((count / item.prescribedCount) * 100));
+                const completed = count >= effectiveTarget;
+                const pct = Math.min(100, Math.round((count / effectiveTarget) * 100));
+                const isEditing = editingRoutineId === item.id;
+                const hasPersonalGoal =
+                  typeof routine.personalTargetCount === 'number' &&
+                  routine.personalTargetCount > 0;
 
                 return (
                   <div
                     key={item.id}
-                    className={`journal-card p-3.5 sm:p-4 flex items-center gap-3 transition-all hover:border-[var(--accent-primary)]/60 ${
-                      completed ? 'bg-[var(--status-done-soft)]/35 border-[var(--status-done)]/45' : ''
+                    className={`journal-card p-4 space-y-3 ${
+                      completed
+                        ? 'bg-[var(--status-done-soft)]/35 border-[var(--status-done)]/45'
+                        : ''
                     }`}
                   >
-                    {/* Circular One-Tap Completion Control */}
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAllAdhkar(item.id)}
+                        aria-label={
+                          completed
+                            ? `Mark ${item.title} incomplete`
+                            : `Mark ${item.title} completed`
+                        }
+                        aria-pressed={completed}
+                        className={`w-11 h-11 rounded-full border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          completed
+                            ? 'bg-[var(--status-done)] border-[var(--status-done)] text-white'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]'
+                        }`}
+                      >
+                        {completed ? (
+                          <Check className="w-5 h-5" />
+                        ) : (
+                          <span className="text-[11px] font-rounded font-bold">
+                            {count}/{effectiveTarget}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSheetId(item.id)}
+                        className="flex-1 min-w-0 text-left space-y-1 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold text-sm sm:text-base leading-snug">
+                            {item.title}
+                          </p>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                        </div>
+                        <p
+                          dir="rtl"
+                          lang="ar"
+                          className="font-arabic text-base text-right truncate text-[var(--text-secondary)]"
+                        >
+                          {item.arabic}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold">
+                            {SCHEDULE_LABELS[routine.schedule]}
+                            {routine.schedule === 'weekly' &&
+                            routine.daysOfWeek &&
+                            routine.daysOfWeek.length > 0
+                              ? ` (${routine.daysOfWeek.map((d) => WEEKDAY_SHORT[d]).join(', ')})`
+                              : ''}
+                          </span>
+                          <span className="text-[var(--text-muted)]">
+                            {item.sourceCollection} {item.referenceNumber}
+                          </span>
+                          {item.hasPrescribedMultiple ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-alt)] text-[var(--text-secondary)]">
+                              Prescribed: {item.prescribedCount}×
+                            </span>
+                          ) : item.hasPrescribedCount === false ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-alt)] text-[var(--text-muted)]">
+                              No fixed count prescribed
+                            </span>
+                          ) : null}
+                          {hasPersonalGoal && (
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-warm-soft)] text-[var(--text-primary)] font-semibold">
+                              Personal goal: {routine.personalTargetCount}× (custom)
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    </div>
+
+                    <div className="h-1.5 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+
+                    {/* Routine Controls: +1, Undo, Reorder, Schedule/Goal settings, Remove */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={count <= 0}
+                          onClick={() => void handleTapAdhkar(item.id, -1)}
+                          aria-label={`Undo one ${item.title}`}
+                          className="w-8 h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-alt)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleTapAdhkar(item.id, 1)}
+                          className="h-8 px-3 rounded-lg bg-[var(--accent-primary)] text-[var(--text-on-accent)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> +1 ({count}/{effectiveTarget})
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            void reorderAdhkarRoutineItem(item.id, 'up').then(() =>
+                              scheduleDebouncedSync()
+                            );
+                          }}
+                          aria-label={`Move ${item.title} up`}
+                          className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === displayedRoutineEntries.length - 1}
+                          onClick={() => {
+                            void reorderAdhkarRoutineItem(item.id, 'down').then(() =>
+                              scheduleDebouncedSync()
+                            );
+                          }}
+                          aria-label={`Move ${item.title} down`}
+                          className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingRoutineId(isEditing ? null : item.id)
+                          }
+                          aria-label={`Customize schedule and goal for ${item.title}`}
+                          className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                            isEditing
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)] text-[var(--accent-primary)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          <Settings2 className="w-3.5 h-3.5" /> Customize
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleRoutine(item.id)}
+                          aria-label={`Remove ${item.title} from My Daily Adhkar`}
+                          className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] text-[var(--text-muted)] hover:text-[var(--status-missed)] flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Inline Routine Schedule & Personal Repetition Goal Editor */}
+                    {isEditing && (
+                      <div className="rounded-2xl bg-[var(--bg-surface-alt)]/80 border border-[var(--border-subtle)] p-3.5 space-y-3 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label>
+                            <span className="block font-semibold mb-1">Routine Schedule</span>
+                            <select
+                              value={routine.schedule}
+                              onChange={(e) => {
+                                const nextSchedule = e.target.value as AdhkarRoutineSchedule;
+                                void updateAdhkarRoutineItem(item.id, {
+                                  schedule: nextSchedule,
+                                  daysOfWeek:
+                                    nextSchedule === 'weekly' &&
+                                    (!routine.daysOfWeek || routine.daysOfWeek.length === 0)
+                                      ? [1, 4, 5]
+                                      : routine.daysOfWeek,
+                                }).then(() => scheduleDebouncedSync());
+                              }}
+                              className="journal-input !py-2"
+                            >
+                              <option value="daily">Every Day</option>
+                              <option value="morning">Morning Routine</option>
+                              <option value="evening">Evening Routine</option>
+                              <option value="after-salah">After Salah</option>
+                              <option value="weekly">Specific Days of Week</option>
+                            </select>
+                          </label>
+
+                          <label>
+                            <span className="block font-semibold mb-1">
+                              Personal Repetition Goal (optional custom target)
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min={1}
+                                max={10000}
+                                value={routine.personalTargetCount ?? ''}
+                                placeholder={`Default (${item.prescribedCount}×)`}
+                                onChange={(e) => {
+                                  const raw = e.target.value.trim();
+                                  const parsed = raw === '' ? null : Math.max(1, Number(raw) || 1);
+                                  void updateAdhkarRoutineItem(item.id, {
+                                    personalTargetCount: parsed,
+                                  }).then(() => scheduleDebouncedSync());
+                                }}
+                                className="journal-input !py-2"
+                              />
+                              {hasPersonalGoal && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void updateAdhkarRoutineItem(item.id, {
+                                      personalTargetCount: null,
+                                    }).then(() => scheduleDebouncedSync());
+                                  }}
+                                  className="btn-ghost !min-h-[36px] !px-2.5 text-[11px] shrink-0"
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                              {item.hasPrescribedMultiple
+                                ? `Source prescribes ${item.prescribedCount}×. Any different number is clearly marked as your personal goal.`
+                                : 'No fixed multiple is prescribed in the source; any custom count is marked as a personal goal.'}
+                            </p>
+                          </label>
+                        </div>
+
+                        {routine.schedule === 'weekly' && (
+                          <div>
+                            <span className="block font-semibold mb-1.5">Active Days</span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {WEEKDAY_SHORT.map((label, dow) => {
+                                const days = routine.daysOfWeek ?? [];
+                                const selected = days.includes(dow);
+                                return (
+                                  <button
+                                    key={label}
+                                    type="button"
+                                    onClick={() => {
+                                      const next = selected
+                                        ? days.filter((d) => d !== dow)
+                                        : [...days, dow].sort((a, b) => a - b);
+                                      void updateAdhkarRoutineItem(item.id, {
+                                        daysOfWeek: next,
+                                      }).then(() => scheduleDebouncedSync());
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                      selected
+                                        ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+                                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                                    }`}
+                                  >
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ======================================= */}
+      {/* TAB 2: COMPLETE VERIFIED ADHKAR LIBRARY */}
+      {/* ======================================= */}
+      {section === 'library' && (
+        <div className="space-y-4">
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search verified Adhkar & Duas by title, meaning, or source (e.g. Bukhari, Muslim, Quran)..."
+              className="journal-input !pl-10"
+            />
+          </div>
+
+          {/* Verified Category Pills (only populated categories!) */}
+          {!searchQuery.trim() && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-2">
+                {populatedCategories.map((cat) => {
+                  const prog = categoryProgress.get(cat.id) ?? { done: 0, total: 0 };
+                  const active = selectedCategory === cat.id;
+                  const allDone = prog.total > 0 && prog.done === prog.total;
+                  return (
                     <button
+                      key={cat.id}
                       type="button"
-                      onClick={() => void handleToggleAllAdhkar(item.id)}
-                      aria-label={
-                        completed
-                          ? `Mark ${item.title} incomplete`
-                          : `Mark ${item.title} completed`
-                      }
-                      aria-pressed={completed}
-                      className={`w-11 h-11 rounded-full border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                        completed
-                          ? 'bg-[var(--status-done)] border-[var(--status-done)] text-white'
-                          : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]'
+                      onClick={() => {
+                        setSelectedCategory(cat.id);
+                        setSelectedSubcategory('all');
+                      }}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-2xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                       }`}
                     >
-                      {completed ? (
-                        <Check className="w-5 h-5" />
-                      ) : (
-                        <span className="text-[11px] font-rounded font-bold">
-                          {count}/{item.prescribedCount}
-                        </span>
-                      )}
-                    </button>
-
-                    {/* Tappable Entry Body -> Opens Expanded Adhkar Reading Sheet */}
-                    <button
-                      type="button"
-                      aria-label={`Read and count ${item.title}`}
-                      onClick={() => setActiveSheetId(item.id)}
-                      className="flex-1 min-w-0 text-left space-y-1 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-semibold text-sm sm:text-base leading-snug truncate">
-                          {item.title}
-                        </p>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {isFav && (
-                            <Heart className="w-3.5 h-3.5 text-[var(--accent-primary)] fill-current" />
-                          )}
-                          <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
-                        </div>
-                      </div>
-                      <p
-                        dir="rtl"
-                        lang="ar"
-                        className="font-arabic text-base text-right truncate text-[var(--text-secondary)]"
+                      {cat.id === 'protection' && <Shield className="w-3.5 h-3.5" />}
+                      <span>{cat.title}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-rounded ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : allDone
+                              ? 'bg-[var(--status-done-soft)] text-[var(--status-done)]'
+                              : 'bg-[var(--bg-surface-alt)] text-[var(--text-muted)]'
+                        }`}
                       >
-                        {item.arabic}
-                      </p>
-                      <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-                        <span className="text-[var(--accent-primary)] font-medium">
+                        {prog.done}/{prog.total}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('favorites');
+                    setSelectedSubcategory('all');
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-2xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    selectedCategory === 'favorites'
+                      ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <Heart className="w-3.5 h-3.5" />
+                  Favourites ({favSet.size})
+                </button>
+              </div>
+
+              {/* Subcategories (e.g., Protection subcategories — only populated ones!) */}
+              {currentCategoryMeta?.subcategories &&
+                currentCategoryMeta.subcategories.length > 0 && (
+                  <div className="journal-card-soft p-3 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      {currentCategoryMeta.title} Subcategories
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubcategory('all')}
+                        className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          selectedSubcategory === 'all'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        All {currentCategoryMeta.title}
+                      </button>
+                      {currentCategoryMeta.subcategories.map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setSelectedSubcategory(sub.id)}
+                          className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold border cursor-pointer ${
+                            selectedSubcategory === sub.id
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          {sub.title}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* Spacious 2-Column Library Grid */}
+          {displayedLibraryAdhkar.length === 0 ? (
+            <div className="journal-card p-8 text-center space-y-2">
+              <Heart className="w-7 h-7 text-[var(--accent-primary)] mx-auto opacity-60" />
+              <p className="font-semibold">
+                {searchQuery.trim()
+                  ? 'No matching verified Adhkar found'
+                  : 'No favourite Adhkar saved yet'}
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                {searchQuery.trim()
+                  ? 'Try a different keyword or browse by category.'
+                  : 'Tap the heart icon on any library entry to pin it to Favourites.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              {displayedLibraryAdhkar.map((item) => {
+                const routineEntry = routineMap.get(item.id);
+                const effectiveTarget = Math.max(
+                  1,
+                  routineEntry?.personalTargetCount ?? item.prescribedCount
+                );
+                const count = todayLogByAdhkar.get(item.id) ?? 0;
+                const completed = count >= effectiveTarget;
+                const isFav = favSet.has(item.id);
+                const inRoutine = Boolean(routineEntry);
+                const pct = Math.min(100, Math.round((count / effectiveTarget) * 100));
+
+                return (
+                  <article
+                    key={item.id}
+                    className={`journal-card p-4 flex flex-col justify-between gap-3 transition-all hover:border-[var(--accent-primary)]/60 ${
+                      completed
+                        ? 'bg-[var(--status-done-soft)]/35 border-[var(--status-done)]/45'
+                        : ''
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      {/* Circular One-Tap Completion Control */}
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAllAdhkar(item.id)}
+                        aria-label={
+                          completed
+                            ? `Mark ${item.title} incomplete`
+                            : `Mark ${item.title} completed`
+                        }
+                        aria-pressed={completed}
+                        className={`w-11 h-11 rounded-full border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          completed
+                            ? 'bg-[var(--status-done)] border-[var(--status-done)] text-white'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]'
+                        }`}
+                      >
+                        {completed ? (
+                          <Check className="w-5 h-5" />
+                        ) : (
+                          <span className="text-[11px] font-rounded font-bold">
+                            {count}/{effectiveTarget}
+                          </span>
+                        )}
+                      </button>
+
+                      {/* Tappable Entry Body -> Opens Full Reading & Counter Sheet */}
+                      <button
+                        type="button"
+                        aria-label={`Read and count ${item.title}`}
+                        onClick={() => setActiveSheetId(item.id)}
+                        className="flex-1 min-w-0 text-left space-y-1 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-semibold text-sm sm:text-base leading-snug">
+                            {item.title}
+                          </h3>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                        </div>
+                        <p
+                          dir="rtl"
+                          lang="ar"
+                          className="font-arabic text-base sm:text-lg text-right line-clamp-2 text-[var(--text-primary)]"
+                        >
+                          {item.arabic}
+                        </p>
+                        <p className="text-xs italic text-[var(--text-muted)] line-clamp-1">
+                          {item.transliteration}
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                          &ldquo;{item.translation}&rdquo;
+                        </p>
+                      </button>
+                    </div>
+
+                    {/* Footer: Verified Source, Prescribed vs Personal Count, Favourite & Add to My Daily Adhkar */}
+                    <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[var(--accent-primary)] font-semibold">
                           {item.sourceCollection} {item.referenceNumber}
                         </span>
-                        <span className="font-rounded font-semibold text-[var(--text-muted)]">
-                          {count} / {item.prescribedCount}
+                        <span className="font-rounded text-[var(--text-muted)]">
+                          {item.hasPrescribedMultiple
+                            ? `Prescribed: ${item.prescribedCount}×`
+                            : item.hasPrescribedCount === false
+                              ? 'No fixed count'
+                              : '1× per narration'}
                         </span>
                       </div>
+
                       <div className="h-1 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
                         <div
                           className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                    </button>
-                  </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleTapAdhkar(item.id, 1)}
+                            className="h-8 px-2.5 rounded-xl bg-[var(--bg-surface-alt)] border border-[var(--border-strong)] text-xs font-semibold hover:border-[var(--accent-primary)] cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> {count}/{effectiveTarget}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleFavorite(item.id)}
+                            aria-label={
+                              isFav
+                                ? `Remove ${item.title} from favourites`
+                                : `Add ${item.title} to favourites`
+                            }
+                            aria-pressed={isFav}
+                            className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer ${
+                              isFav
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)] text-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-surface-alt)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleRoutine(item.id)}
+                          aria-pressed={inRoutine}
+                          className={`h-8 px-3 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            inRoutine
+                              ? 'bg-[var(--status-done-soft)] border-[var(--status-done)]/45 text-[var(--status-done)]'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]'
+                          }`}
+                        >
+                          {inRoutine ? (
+                            <>
+                              <BookmarkCheck className="w-3.5 h-3.5" /> In My Daily Adhkar
+                            </>
+                          ) : (
+                            <>
+                              <BookmarkPlus className="w-3.5 h-3.5" /> Add to My Daily Adhkar
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
                 );
               })}
             </div>
           )}
-        </>
-      ) : (
-        /* CUSTOM DHIKR & DIGITAL TASBIH */
+        </div>
+      )}
+
+      {/* ======================================= */}
+      {/* TAB 3: CUSTOM DHIKR & DIGITAL TASBIH    */}
+      {/* ======================================= */}
+      {section === 'custom' && (
         <div className="space-y-4">
           <div className="journal-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -375,7 +1042,7 @@ export const AdhkarPage: React.FC = () => {
               </span>
               <h2 className="text-2xl font-bold leading-tight">My Custom Dhikr &amp; Tasbih</h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Targets here are personal user-defined goals, clearly separated from authenticated Hadith counts.
+                Targets here are personal user-defined goals, clearly separated from authenticated Quran and Hadith counts.
               </p>
             </div>
             <button
@@ -512,43 +1179,53 @@ export const AdhkarPage: React.FC = () => {
                       </div>
                       <button
                         type="button"
-                        onClick={() => void deleteCustomDhikr(item.id)}
+                        onClick={() => {
+                          void deleteCustomDhikr(item.id).then(async () => {
+                            await recordSyncDeletion('customDhikr', item.id);
+                            scheduleDebouncedSync();
+                            pushToast({ title: 'Custom Dhikr removed' });
+                          });
+                        }}
                         aria-label={`Delete ${item.name}`}
-                        className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--status-missed)] cursor-pointer"
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-missed)] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                      <span
+                        className={`font-rounded font-bold text-sm ${
+                          done ? 'text-[var(--status-done)]' : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {count} / {item.targetCount}
+                      </span>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           disabled={count <= 0}
                           onClick={() => void handleCustomTap(item.id, -1)}
                           aria-label={`Undo ${item.name}`}
-                          className="w-10 h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                          className="w-9 h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-alt)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
                         >
                           <Minus className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleCustomTap(item.id, 1)}
-                          className={`btn-primary !min-h-[42px] font-rounded text-sm ${
-                            done ? '!bg-[var(--status-done)]' : ''
-                          }`}
+                          className="btn-primary !min-h-[38px] !px-3.5 text-xs"
                         >
-                          +1 ({count}/{item.targetCount})
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTasbihItem(item)}
+                          className="btn-secondary !min-h-[38px] !px-3 text-xs"
+                        >
+                          Tasbih
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setTasbihItem(item)}
-                        className="btn-secondary !min-h-[40px] text-xs"
-                      >
-                        Open Tasbih
-                      </button>
                     </div>
                   </article>
                 );
@@ -558,62 +1235,60 @@ export const AdhkarPage: React.FC = () => {
         </div>
       )}
 
-      {/* Expanded Adhkar Reading Sheet / Dialog */}
+      {/* Expanded Adhkar Reading Sheet */}
       <AdhkarReadingSheet
         item={activeSheetItem}
         count={activeSheetItem ? todayLogByAdhkar.get(activeSheetItem.id) ?? 0 : 0}
         isFavorite={activeSheetItem ? favSet.has(activeSheetItem.id) : false}
-        hasNext={
-          activeSheetIndex >= 0 && activeSheetIndex < displayedAdhkar.length - 1
-        }
+        routineItem={activeSheetItem ? routineMap.get(activeSheetItem.id) ?? null : null}
+        hasNext={activeSheetIndex >= 0 && activeSheetIndex < activeListForSheet.length - 1}
         onClose={() => setActiveSheetId(null)}
-        onIncrement={() =>
-          activeSheetItem && void handleTapAdhkar(activeSheetItem.id, 1)
-        }
-        onUndo={() =>
-          activeSheetItem && void handleTapAdhkar(activeSheetItem.id, -1)
-        }
-        onToggleCompleteAll={() =>
-          activeSheetItem && void handleToggleAllAdhkar(activeSheetItem.id)
-        }
-        onToggleFavorite={() =>
-          activeSheetItem && void toggleAdhkarFavorite(activeSheetItem.id)
-        }
+        onIncrement={() => {
+          if (activeSheetItem) void handleTapAdhkar(activeSheetItem.id, 1);
+        }}
+        onUndo={() => {
+          if (activeSheetItem) void handleTapAdhkar(activeSheetItem.id, -1);
+        }}
+        onToggleCompleteAll={() => {
+          if (activeSheetItem) void handleToggleAllAdhkar(activeSheetItem.id);
+        }}
+        onToggleFavorite={() => {
+          if (activeSheetItem) void handleToggleFavorite(activeSheetItem.id);
+        }}
+        onToggleRoutine={() => {
+          if (activeSheetItem) void handleToggleRoutine(activeSheetItem.id);
+        }}
         onNext={() => {
-          const next = displayedAdhkar[activeSheetIndex + 1];
-          if (next) setActiveSheetId(next.id);
+          if (activeSheetIndex >= 0 && activeSheetIndex < activeListForSheet.length - 1) {
+            setActiveSheetId(activeListForSheet[activeSheetIndex + 1]!.id);
+          }
         }}
       />
 
-      {/* Full-Focus Digital Tasbih Modal */}
+      {/* Digital Tasbih Focus Modal */}
       <AnimatePresence>
         {tasbihItem && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="tasbih-title"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setTasbihItem(null);
-            }}
+            aria-label="Digital Tasbih Counter"
           >
             <motion.div
-              initial={{ scale: 0.94, y: 12 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.94, y: 12 }}
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
               className="journal-card w-full max-w-md p-6 text-center space-y-5"
             >
               <div className="flex items-start justify-between gap-2 text-left">
                 <div>
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
                     Personal Custom Tasbih
-                  </span>
-                  <h2 id="tasbih-title" className="text-2xl font-bold">
-                    {tasbihItem.name}
-                  </h2>
+                  </p>
+                  <h2 className="text-2xl font-bold">{tasbihItem.name}</h2>
                 </div>
                 <button
                   type="button"
@@ -626,41 +1301,38 @@ export const AdhkarPage: React.FC = () => {
               </div>
 
               {tasbihItem.arabic && (
-                <p dir="rtl" className="font-arabic text-2xl text-[var(--text-primary)]">
+                <p dir="rtl" className="font-arabic text-3xl text-[var(--text-primary)]">
                   {tasbihItem.arabic}
                 </p>
               )}
 
-              <div className="flex justify-center py-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCustomTap(tasbihItem.id, 1)}
-                  className="w-52 h-52 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] active:scale-95 text-[var(--text-on-accent)] shadow-lg flex flex-col items-center justify-center gap-1 transition-transform cursor-pointer select-none border-8 border-[var(--accent-soft)]"
-                >
-                  <span className="font-rounded text-5xl font-bold leading-none">
-                    {customCountById.get(tasbihItem.id) ?? 0}
-                  </span>
-                  <span className="text-xs opacity-90">
-                    of {tasbihItem.targetCount} target
-                  </span>
-                  <span className="text-[11px] opacity-75 mt-2">Tap to count</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => void handleCustomTap(tasbihItem.id, 1)}
+                className="w-52 h-52 mx-auto rounded-full bg-[var(--accent-soft)] border-4 border-[var(--accent-primary)] flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform cursor-pointer shadow-md"
+              >
+                <span className="font-rounded text-5xl font-bold text-[var(--accent-primary)]">
+                  {customCountById.get(tasbihItem.id) ?? 0}
+                </span>
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                  of {tasbihItem.targetCount}
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] mt-1">Tap anywhere</span>
+              </button>
 
-              <div className="flex items-center justify-center gap-3 pt-1">
+              <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
                   disabled={(customCountById.get(tasbihItem.id) ?? 0) <= 0}
                   onClick={() => void handleCustomTap(tasbihItem.id, -1)}
-                  className="btn-ghost"
+                  className="btn-secondary !min-h-[40px] text-xs"
                 >
                   <Minus className="w-4 h-4" /> Undo
                 </button>
                 <button
                   type="button"
-                  disabled={(customCountById.get(tasbihItem.id) ?? 0) <= 0}
                   onClick={() => void handleCustomTap(tasbihItem.id, 0, true)}
-                  className="btn-ghost"
+                  className="btn-ghost !min-h-[40px] text-xs"
                 >
                   <RotateCcw className="w-4 h-4" /> Reset Session
                 </button>

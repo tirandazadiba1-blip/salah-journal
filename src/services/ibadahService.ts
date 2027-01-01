@@ -3,8 +3,10 @@ import { getAdhkarByCategory, VERIFIED_ADHKAR } from '../data/verifiedAdhkar';
 import type {
   AchievementId,
   AdhkarDailyLog,
+  AdhkarRoutineSchedule,
   CustomDhikrItem,
   CustomDhikrLog,
+  DailyAdhkarRoutineItem,
   QuranSession,
   XpSourceType,
 } from '../domain/types';
@@ -72,9 +74,11 @@ export async function evaluateAndPersistAllAchievements(
     goalSettings,
     existingEarned,
     adhkarLogs,
+    adhkarRoutine,
     customDhikrLogs,
     quranSessions,
     quranProgress,
+    quranSettings,
     xpTransactions,
   ] = await Promise.all([
     db.profile.get('primary'),
@@ -83,9 +87,11 @@ export async function evaluateAndPersistAllAchievements(
     db.goalSettings.get('primary'),
     db.earnedAchievements.toArray(),
     db.adhkarLogs.toArray(),
+    db.adhkarRoutine.toArray(),
     db.customDhikrLogs.toArray(),
     db.quranSessions.toArray(),
     db.quranProgress.toArray(),
+    db.quranSettings.get('primary'),
     db.xpTransactions.toArray(),
   ]);
 
@@ -101,9 +107,11 @@ export async function evaluateAndPersistAllAchievements(
     todayDateKey: todayKey,
     existingEarned,
     adhkarLogs,
+    adhkarRoutine,
     customDhikrLogs,
     quranSessions,
     quranProgress,
+    quranSettings: quranSettings ?? null,
     xpTransactions,
   });
 
@@ -155,6 +163,7 @@ export async function updateAdhkarCount(
     'rw',
     [
       db.adhkarLogs,
+      db.adhkarRoutine,
       db.xpTransactions,
       db.profile,
       db.prayerMonths,
@@ -164,13 +173,19 @@ export async function updateAdhkarCount(
       db.customDhikrLogs,
       db.quranSessions,
       db.quranProgress,
+      db.quranSettings,
     ],
     async () => {
       const existing = await db.adhkarLogs.get(logId);
+      const routineEntry = await db.adhkarRoutine.get(adhkarId);
+      const effectiveTarget = Math.max(
+        1,
+        routineEntry?.personalTargetCount ?? item.prescribedCount
+      );
       const prevCount = existing?.count ?? 0;
       const wasCompleted = existing?.completed ?? false;
       const nextCount = Math.max(0, prevCount + delta);
-      const nowCompleted = nextCount >= item.prescribedCount;
+      const nowCompleted = nextCount >= effectiveTarget;
       const nowIso = new Date().toISOString();
 
       justCompletedCard = !wasCompleted && nowCompleted;
@@ -181,7 +196,7 @@ export async function updateAdhkarCount(
         adhkarId: item.id,
         category: item.category,
         count: nextCount,
-        targetCount: item.prescribedCount,
+        targetCount: effectiveTarget,
         completed: nowCompleted,
         completedAt: nowCompleted ? existing?.completedAt ?? nowIso : null,
         updatedAt: nowIso,
@@ -271,15 +286,155 @@ export async function toggleAdhkarCompleteAll(
     return { completed: false, justCompletedCollection: false, newlyUnlocked: [] };
   }
   const existing = await db.adhkarLogs.get(`${todayKey}__${adhkarId}`);
+  const routineEntry = await db.adhkarRoutine.get(adhkarId);
+  const effectiveTarget = Math.max(
+    1,
+    routineEntry?.personalTargetCount ?? item.prescribedCount
+  );
   const currentCount = existing?.count ?? 0;
-  const isDone = currentCount >= item.prescribedCount;
-  const delta = isDone ? -currentCount : item.prescribedCount - currentCount;
+  const isDone = currentCount >= effectiveTarget;
+  const delta = isDone ? -currentCount : effectiveTarget - currentCount;
   const res = await updateAdhkarCount(adhkarId, delta, todayKey);
   return {
     completed: Boolean(res.log?.completed),
     justCompletedCollection: res.justCompletedCollection,
     newlyUnlocked: res.newlyUnlocked,
   };
+}
+
+// =====================================
+// Personalized "My Daily Adhkar" Routine
+// =====================================
+
+export function isRoutineItemScheduledForDate(
+  routine: DailyAdhkarRoutineItem,
+  dateKey: string = getTodayDateKey()
+): boolean {
+  if (routine.schedule !== 'weekly') return true;
+  const days = routine.daysOfWeek ?? [];
+  if (days.length === 0) return true;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dow = new Date(y!, (m! || 1) - 1, d! || 1).getDay();
+  return days.includes(dow);
+}
+
+export async function addAdhkarToRoutine(
+  adhkarId: string,
+  options?: {
+    schedule?: AdhkarRoutineSchedule;
+    daysOfWeek?: number[];
+    personalTargetCount?: number | null;
+    todayKey?: string;
+  }
+): Promise<{ item: DailyAdhkarRoutineItem | null; newlyUnlocked: AchievementId[] }> {
+  const verified = VERIFIED_ADHKAR.find((a) => a.id === adhkarId);
+  if (!verified) return { item: null, newlyUnlocked: [] };
+
+  const todayKey = options?.todayKey ?? getTodayDateKey();
+  let saved: DailyAdhkarRoutineItem | null = null;
+  let newlyUnlocked: AchievementId[] = [];
+
+  await db.transaction(
+    'rw',
+    [
+      db.adhkarRoutine,
+      db.adhkarLogs,
+      db.xpTransactions,
+      db.profile,
+      db.prayerMonths,
+      db.qazaTransactions,
+      db.goalSettings,
+      db.earnedAchievements,
+      db.customDhikrLogs,
+      db.quranSessions,
+      db.quranProgress,
+      db.quranSettings,
+    ],
+    async () => {
+      const existing = await db.adhkarRoutine.get(adhkarId);
+      const all = await db.adhkarRoutine.toArray();
+      const maxOrder = all.reduce((m, r) => Math.max(m, r.order), -1);
+      const nowIso = new Date().toISOString();
+
+      const defaultSchedule: AdhkarRoutineSchedule =
+        verified.category === 'morning'
+          ? 'morning'
+          : verified.category === 'evening'
+            ? 'evening'
+            : verified.category === 'after-salah'
+              ? 'after-salah'
+              : 'daily';
+
+      saved = {
+        adhkarId,
+        schedule: options?.schedule ?? existing?.schedule ?? defaultSchedule,
+        daysOfWeek: options?.daysOfWeek ?? existing?.daysOfWeek,
+        personalTargetCount:
+          options?.personalTargetCount !== undefined
+            ? options.personalTargetCount
+            : existing?.personalTargetCount ?? null,
+        order: existing?.order ?? maxOrder + 1,
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+      await db.adhkarRoutine.put(saved);
+      newlyUnlocked = await evaluateAndPersistAllAchievements(todayKey);
+    }
+  );
+
+  return { item: saved, newlyUnlocked };
+}
+
+export async function removeAdhkarFromRoutine(adhkarId: string): Promise<void> {
+  await db.adhkarRoutine.delete(adhkarId);
+}
+
+export async function updateAdhkarRoutineItem(
+  adhkarId: string,
+  patch: {
+    schedule?: AdhkarRoutineSchedule;
+    daysOfWeek?: number[];
+    personalTargetCount?: number | null;
+  }
+): Promise<DailyAdhkarRoutineItem | null> {
+  const existing = await db.adhkarRoutine.get(adhkarId);
+  if (!existing) return null;
+  const sanitizedTarget =
+    patch.personalTargetCount === undefined
+      ? existing.personalTargetCount
+      : patch.personalTargetCount === null
+        ? null
+        : Math.max(1, Math.min(10000, Math.floor(patch.personalTargetCount)));
+
+  const updated: DailyAdhkarRoutineItem = {
+    ...existing,
+    schedule: patch.schedule ?? existing.schedule,
+    daysOfWeek: patch.daysOfWeek !== undefined ? patch.daysOfWeek : existing.daysOfWeek,
+    personalTargetCount: sanitizedTarget,
+    updatedAt: new Date().toISOString(),
+  };
+  await db.adhkarRoutine.put(updated);
+  return updated;
+}
+
+export async function reorderAdhkarRoutineItem(
+  adhkarId: string,
+  direction: 'up' | 'down'
+): Promise<void> {
+  const all = (await db.adhkarRoutine.toArray()).sort((a, b) => a.order - b.order);
+  const idx = all.findIndex((r) => r.adhkarId === adhkarId);
+  if (idx < 0) return;
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= all.length) return;
+
+  const nowIso = new Date().toISOString();
+  const reordered = [...all];
+  const [moved] = reordered.splice(idx, 1);
+  reordered.splice(swapIdx, 0, moved!);
+
+  await db.adhkarRoutine.bulkPut(
+    reordered.map((r, i) => ({ ...r, order: i, updatedAt: nowIso }))
+  );
 }
 
 // =====================================
@@ -343,8 +498,10 @@ export async function updateCustomDhikrCount(
       db.goalSettings,
       db.earnedAchievements,
       db.adhkarLogs,
+      db.adhkarRoutine,
       db.quranSessions,
       db.quranProgress,
+      db.quranSettings,
     ],
     async () => {
       const existing = await db.customDhikrLogs.get(logId);
@@ -500,8 +657,10 @@ export async function finishQuranSession(
       db.goalSettings,
       db.earnedAchievements,
       db.adhkarLogs,
+      db.adhkarRoutine,
       db.customDhikrLogs,
       db.quranProgress,
+      db.quranSettings,
     ],
     async () => {
       const existing = await db.quranSessions.get(sessionId);
@@ -563,8 +722,10 @@ export async function updateQuranSessionDetails(
       db.goalSettings,
       db.earnedAchievements,
       db.adhkarLogs,
+      db.adhkarRoutine,
       db.customDhikrLogs,
       db.quranProgress,
+      db.quranSettings,
     ],
     async () => {
       const existing = await db.quranSessions.get(sessionId);

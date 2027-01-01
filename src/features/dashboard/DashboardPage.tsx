@@ -30,16 +30,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { getAdhkarByCategory } from '../../data/verifiedAdhkar';
+import { getAdhkarByCategory, getAdhkarById } from '../../data/verifiedAdhkar';
 import {
   PRAYER_LABELS,
   PRAYER_TYPES,
   createEmptyPrayerCounts,
   type AdhkarCategory,
+  type DailyAdhkarRoutineItem,
   type DailyPrayerStatus,
   type PrayerCounts,
   type PrayerType,
   type SlotCode,
+  type VerifiedAdhkarItem,
 } from '../../domain/types';
 import { XP_DISCLAIMER } from '../../domain/xpConfig';
 import {
@@ -50,6 +52,9 @@ import {
   useMonthRecord,
 } from '../../hooks/useJournalData';
 import {
+  addAdhkarToRoutine,
+  isRoutineItemScheduledForDate,
+  removeAdhkarFromRoutine,
   toggleAdhkarCompleteAll,
   toggleAdhkarFavorite,
   updateAdhkarCount,
@@ -66,7 +71,7 @@ import {
 } from '../../services/journalService';
 import { formatDurationEstimate } from '../../services/goalEngine';
 import { getDaySlotCodes, slotCodeToDailyStatus } from '../../services/monthSlots';
-import { scheduleDebouncedSync } from '../../services/syncManager';
+import { recordSyncDeletion, scheduleDebouncedSync } from '../../services/syncManager';
 import { useAppStore } from '../../state/useAppStore';
 import { THEMES } from '../../themes/themes';
 import {
@@ -81,7 +86,7 @@ import { ThemeCornerMotif } from '../../components/artwork/ThemeDecorations';
 import { DatePicker } from '../../components/ui/DatePickerInput';
 
 type WorkspaceMode = 'today' | 'qaza' | 'adhkar';
-type QuickAdhkarTab = 'morning' | 'evening' | 'after-salah' | 'general' | 'custom';
+type QuickAdhkarTab = 'routine' | 'morning' | 'evening' | 'after-salah' | 'general' | 'custom';
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -91,6 +96,7 @@ export const DashboardPage: React.FC = () => {
     activeGoal,
     transactions,
     adhkarLogs,
+    adhkarRoutine,
     customDhikrLogs,
     quranSessions,
     quranSettings,
@@ -110,7 +116,7 @@ export const DashboardPage: React.FC = () => {
   const { enqueueCelebrations, pushToast } = useAppStore();
 
   const [mode, setMode] = useState<WorkspaceMode>('today');
-  const [adhkarTab, setAdhkarTab] = useState<QuickAdhkarTab>('morning');
+  const [adhkarTab, setAdhkarTab] = useState<QuickAdhkarTab>('routine');
   const [openAdhkarId, setOpenAdhkarId] = useState<string | null>(null);
   const [reviewedDayKey, setReviewedDayKey] = useState<string>(todayKey);
   const [unresolvedDays, setUnresolvedDays] = useState<UnresolvedDayItem[]>([]);
@@ -147,21 +153,44 @@ export const DashboardPage: React.FC = () => {
     return achievementProgress.filter((a) => {
       if (a.unlocked) return true;
       switch (a.definition.category) {
-        case 'qaza-milestone':
-        case 'chapter-completion':
-          return enabledModules.qaza;
-        case 'daily-consistency':
+        case 'daily-salah':
           return enabledModules.dailySalah;
+        case 'qaza-journey':
+          return enabledModules.qaza;
         case 'adhkar-dhikr':
           return enabledModules.adhkar;
-        case 'quran':
+        case 'quran-reading':
           return enabledModules.quran;
-        case 'xp':
+        case 'consistency':
+          if (a.definition.id.startsWith('quran-')) return enabledModules.quran;
+          return enabledModules.dailySalah;
+        case 'personal-goals':
+          if (a.definition.id.includes('qaza') || a.definition.id === 'monthly-milestone') {
+            return enabledModules.qaza;
+          }
+          if (a.definition.id.includes('quran')) return enabledModules.quran;
+          if (a.definition.id.includes('dhikr')) return enabledModules.adhkar;
+          return true;
+        case 'xp-milestones':
         default:
           return true;
       }
     });
   }, [achievementProgress, enabledModules]);
+
+  const routineMap = useMemo(
+    () => new Map<string, DailyAdhkarRoutineItem>(adhkarRoutine.map((r) => [r.adhkarId, r])),
+    [adhkarRoutine]
+  );
+
+  const dueRoutineItems = useMemo(
+    () =>
+      adhkarRoutine
+        .filter((r) => isRoutineItemScheduledForDate(r, todayKey))
+        .map((r) => getAdhkarById(r.adhkarId))
+        .filter((item): item is VerifiedAdhkarItem => Boolean(item)),
+    [adhkarRoutine, todayKey]
+  );
 
   const favSet = useMemo(
     () => new Set(adhkarFavorites.map((f) => f.adhkarId)),
@@ -320,16 +349,16 @@ export const DashboardPage: React.FC = () => {
   }, [xpTransactions, todayKey]);
 
   const unlockedStickers = useMemo(
-    () => achievementProgress.filter((a) => a.unlocked).slice(-4).reverse(),
-    [achievementProgress]
+    () => relevantAchievements.filter((a) => a.unlocked).slice(-4).reverse(),
+    [relevantAchievements]
   );
 
   const nextSticker = useMemo(
     () =>
-      achievementProgress
+      relevantAchievements
         .filter((a) => !a.unlocked)
         .sort((a, b) => b.percent - a.percent)[0] ?? null,
-    [achievementProgress]
+    [relevantAchievements]
   );
 
   // Handlers
@@ -466,10 +495,25 @@ export const DashboardPage: React.FC = () => {
     if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
   };
 
+  const handleToggleRoutine = async (adhkarId: string) => {
+    if (routineMap.has(adhkarId)) {
+      await removeAdhkarFromRoutine(adhkarId);
+      await recordSyncDeletion('adhkarRoutine', adhkarId);
+      scheduleDebouncedSync();
+      pushToast({ title: 'Removed from My Daily Adhkar' });
+    } else {
+      const res = await addAdhkarToRoutine(adhkarId, { todayKey });
+      scheduleDebouncedSync();
+      if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
+      pushToast({ title: 'Added to My Daily Adhkar' });
+    }
+  };
+
   const quickAdhkarItems = useMemo(() => {
     if (adhkarTab === 'custom') return [];
+    if (adhkarTab === 'routine') return dueRoutineItems;
     return getAdhkarByCategory(adhkarTab as AdhkarCategory);
-  }, [adhkarTab]);
+  }, [adhkarTab, dueRoutineItems]);
 
   const openAdhkarIdx = useMemo(
     () => quickAdhkarItems.findIndex((a) => a.id === openAdhkarId),
@@ -1087,23 +1131,23 @@ export const DashboardPage: React.FC = () => {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-2xl font-bold leading-tight">Quick Adhkar &amp; Dhikr</h2>
+                <h2 className="text-2xl font-bold leading-tight">My Daily Adhkar &amp; Dhikr</h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Verified Sahih al-Bukhari &amp; Sahih Muslim Adhkar plus your custom Dhikr counters.
+                  Keep your daily routine calm and compact. Browse the full verified Quran, Bukhari &amp; Muslim library anytime.
                 </p>
               </div>
               <Link to="/adhkar" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
-                Full Adhkar &amp; Tasbih →
+                Full Adhkar Library →
               </Link>
             </div>
 
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
+                  { id: 'routine', label: `My Daily (${dueRoutineItems.length})` },
                   { id: 'morning', label: 'Morning' },
                   { id: 'evening', label: 'Evening' },
                   { id: 'after-salah', label: 'After Salah' },
-                  { id: 'general', label: 'General' },
                   { id: 'custom', label: `Custom (${customDhikrItems.length})` },
                 ] as const
               ).map((t) => (
@@ -1170,11 +1214,25 @@ export const DashboardPage: React.FC = () => {
                   })}
                 </div>
               )
+            ) : quickAdhkarItems.length === 0 ? (
+              <div className="journal-card-soft p-5 text-center space-y-2">
+                <p className="font-semibold text-sm">Your personal daily Adhkar list is empty</p>
+                <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                  Nothing is added automatically. Browse the verified Adhkar Library and tap &ldquo;Add to My Daily Adhkar&rdquo; on any Dua you wish to include here, or switch to Morning / Evening above.
+                </p>
+                <Link to="/adhkar" className="btn-primary !min-h-[38px] text-xs">
+                  Browse Adhkar Library
+                </Link>
+              </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                 {quickAdhkarItems.map((item) => {
+                  const effectiveTarget = Math.max(
+                    1,
+                    routineMap.get(item.id)?.personalTargetCount ?? item.prescribedCount
+                  );
                   const count = todayAdhkarCountMap.get(item.id) ?? 0;
-                  const done = count >= item.prescribedCount;
+                  const done = count >= effectiveTarget;
                   return (
                     <div
                       key={item.id}
@@ -1202,7 +1260,7 @@ export const DashboardPage: React.FC = () => {
                           <Check className="w-4 h-4" />
                         ) : (
                           <span className="text-[10px] font-rounded font-bold">
-                            {count}/{item.prescribedCount}
+                            {count}/{effectiveTarget}
                           </span>
                         )}
                       </button>
@@ -1232,7 +1290,7 @@ export const DashboardPage: React.FC = () => {
                             {item.sourceCollection} {item.referenceNumber}
                           </span>
                           <span className="font-rounded text-[var(--text-muted)]">
-                            {count}/{item.prescribedCount}
+                            {count}/{effectiveTarget}
                           </span>
                         </div>
                       </button>
@@ -1471,6 +1529,7 @@ export const DashboardPage: React.FC = () => {
         item={openAdhkarItem}
         count={openAdhkarItem ? todayAdhkarCountMap.get(openAdhkarItem.id) ?? 0 : 0}
         isFavorite={openAdhkarItem ? favSet.has(openAdhkarItem.id) : false}
+        routineItem={openAdhkarItem ? routineMap.get(openAdhkarItem.id) ?? null : null}
         hasNext={
           openAdhkarIdx >= 0 && openAdhkarIdx < quickAdhkarItems.length - 1
         }
@@ -1486,6 +1545,9 @@ export const DashboardPage: React.FC = () => {
         }
         onToggleFavorite={() =>
           openAdhkarItem && void toggleAdhkarFavorite(openAdhkarItem.id)
+        }
+        onToggleRoutine={() =>
+          openAdhkarItem && void handleToggleRoutine(openAdhkarItem.id)
         }
         onNext={() => {
           const next = quickAdhkarItems[openAdhkarIdx + 1];

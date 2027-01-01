@@ -5,6 +5,7 @@ import type {
   BalanceSnapshot,
   CustomDhikrItem,
   CustomDhikrLog,
+  DailyAdhkarRoutineItem,
   EarnedAchievement,
   ExemptionPeriod,
   HistoricalAdjustment,
@@ -25,6 +26,7 @@ export interface SyncTombstones {
   customDhikr: string[];
   quranSessions: string[];
   adhkarFavorites: string[];
+  adhkarRoutine?: string[];
   quranBookmarks?: string[];
   quranFavoriteSurahs?: string[];
 }
@@ -58,6 +60,7 @@ export function createEmptyTombstones(): SyncTombstones {
     customDhikr: [],
     quranSessions: [],
     adhkarFavorites: [],
+    adhkarRoutine: [],
     quranBookmarks: [],
     quranFavoriteSurahs: [],
   };
@@ -69,6 +72,9 @@ function mergeTombstones(a: SyncTombstones, b: SyncTombstones): SyncTombstones {
     customDhikr: Array.from(new Set([...a.customDhikr, ...b.customDhikr])),
     quranSessions: Array.from(new Set([...a.quranSessions, ...b.quranSessions])),
     adhkarFavorites: Array.from(new Set([...a.adhkarFavorites, ...b.adhkarFavorites])),
+    adhkarRoutine: Array.from(
+      new Set([...(a.adhkarRoutine ?? []), ...(b.adhkarRoutine ?? [])])
+    ),
     quranBookmarks: Array.from(
       new Set([...(a.quranBookmarks ?? []), ...(b.quranBookmarks ?? [])])
     ),
@@ -309,6 +315,14 @@ export function mergeSyncEnvelopes(
     favDel
   );
 
+  // Personalized My Daily Adhkar routine (honor tombstones)
+  const adhkarRoutine = mergeByKeyTimestamp<DailyAdhkarRoutineItem>(
+    lData.adhkarRoutine ?? [],
+    rData.adhkarRoutine ?? [],
+    (r) => r.adhkarId,
+    new Set(deletedIds.adhkarRoutine ?? [])
+  );
+
   // Custom Dhikr & logs (honor tombstones)
   const customDhikr = mergeByKeyTimestamp<CustomDhikrItem>(
     lData.customDhikr ?? [],
@@ -417,6 +431,7 @@ export function mergeSyncEnvelopes(
       appMetadata: lData.appMetadata,
       adhkarLogs,
       adhkarFavorites,
+      adhkarRoutine,
       customDhikr,
       customDhikrLogs,
       quranSessions,

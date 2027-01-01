@@ -134,7 +134,12 @@ export const QuranDashboardView: React.FC<QuranDashboardViewProps> = ({
   );
 
   const quranAchievements = useMemo(
-    () => achievementProgress.filter((a) => a.definition.category === 'quran'),
+    () =>
+      achievementProgress.filter(
+        (a) =>
+          a.definition.category === 'quran-reading' ||
+          a.definition.id.includes('quran')
+      ),
     [achievementProgress]
   );
 

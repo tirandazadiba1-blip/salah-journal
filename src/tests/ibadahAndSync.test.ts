@@ -163,15 +163,19 @@ describe('Main Qaza Countdown, Menstruation Toggle, Adhkar, Quran Timer & Encryp
     expect(streak.bestStreak).toBe(2); // May 9 + May 12 bridged seamlessly across exempt May 10-11!
   });
 
-  it('strictly enforces Bukhari & Muslim ONLY religious content policy across all built-in Adhkar', () => {
-    expect(VERIFIED_ADHKAR.length).toBeGreaterThanOrEqual(15);
+  it('strictly enforces Quran, Sahih al-Bukhari & Sahih Muslim ONLY religious content policy across all built-in Adhkar', () => {
+    expect(VERIFIED_ADHKAR.length).toBeGreaterThanOrEqual(45);
     for (const item of VERIFIED_ADHKAR) {
-      expect(['Sahih al-Bukhari', 'Sahih Muslim']).toContain(item.sourceCollection);
+      expect(['The Quran', 'Sahih al-Bukhari', 'Sahih Muslim']).toContain(item.sourceCollection);
       expect(item.arabic.trim().length).toBeGreaterThan(5);
       expect(item.transliteration.trim().length).toBeGreaterThan(5);
       expect(item.translation.trim().length).toBeGreaterThan(5);
       expect(item.referenceNumber.trim().length).toBeGreaterThan(0);
-      expect(item.sourceUrl).toMatch(/^https:\/\/sunnah\.com\/(bukhari|muslim):/);
+      if (item.sourceCollection === 'The Quran') {
+        expect(item.sourceUrl).toMatch(/^https:\/\/quran\.com\//);
+      } else {
+        expect(item.sourceUrl).toMatch(/^https:\/\/sunnah\.com\/(bukhari|muslim):/);
+      }
       expect(item.prescribedCount).toBeGreaterThanOrEqual(1);
     }
   });

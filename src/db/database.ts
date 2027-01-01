@@ -7,6 +7,7 @@ import {
   type BalanceSnapshot,
   type CustomDhikrItem,
   type CustomDhikrLog,
+  type DailyAdhkarRoutineItem,
   type EarnedAchievement,
   type ExemptionPeriod,
   type GoalSettings,
@@ -24,8 +25,8 @@ import {
   type XpTransaction,
 } from '../domain/types';
 
-export const CURRENT_SCHEMA_VERSION = 5;
-export const APP_VERSION = '2.2.0';
+export const CURRENT_SCHEMA_VERSION = 6;
+export const APP_VERSION = '2.3.0';
 
 export function createDefaultQuranSettings(nowIso = new Date().toISOString()): QuranReaderSettings {
   return {
@@ -74,6 +75,8 @@ export class SalahJournalDatabase extends Dexie {
   quranSettings!: EntityTable<QuranReaderSettings, 'id'>;
   quranCache!: EntityTable<QuranCacheEntry, 'cacheKey'>;
   quranListeningLogs!: EntityTable<QuranListeningLog, 'id'>;
+  // v6 table: Personalized My Daily Adhkar routine (separate from full Adhkar Library)
+  adhkarRoutine!: EntityTable<DailyAdhkarRoutineItem, 'adhkarId'>;
 
   constructor(name = 'SalahJournalDB') {
     super(name);
@@ -236,6 +239,40 @@ export class SalahJournalDatabase extends Dexie {
             p.enabledModules = { ...DEFAULT_TRACKING_MODULES };
           }
         });
+        const meta = tx.table<AppMetadata>('appMetadata');
+        await meta.put({
+          key: 'schemaVersion',
+          value: '5',
+        });
+      });
+
+    // Version 6: Add personalized My Daily Adhkar routine table (preserves 100% of v1–v5 user data)
+    this.version(6)
+      .stores({
+        profile: 'id',
+        prayerMonths: 'monthKey, year',
+        qazaTransactions: 'id, createdAt, dateKey, revertedAt',
+        exemptions: 'id, category, mode, startDate, isActive',
+        historicalAdjustments: 'id, createdAt, kind',
+        goalSettings: 'id',
+        earnedAchievements: 'id, unlockedAt',
+        balanceSnapshots: 'dateKey',
+        appMetadata: 'key',
+        adhkarLogs: 'id, dateKey, adhkarId, category',
+        adhkarFavorites: 'adhkarId',
+        adhkarRoutine: 'adhkarId, schedule, order',
+        customDhikr: 'id, createdAt',
+        customDhikrLogs: 'id, dateKey, dhikrId',
+        quranSessions: 'id, dateKey, status, createdAt',
+        xpTransactions: 'id, &sourceKey, dateKey, sourceType, createdAt',
+        quranProgress: 'ayahKey, surahNumber, juzNumber, lastReadDateKey, lastReadAt',
+        quranBookmarks: 'id, ayahKey, surahNumber, folder, createdAt',
+        quranFavoriteSurahs: 'surahNumber',
+        quranSettings: 'id',
+        quranCache: 'cacheKey, kind, updatedAt',
+        quranListeningLogs: 'id, dateKey, surahNumber, createdAt',
+      })
+      .upgrade(async (tx) => {
         const meta = tx.table<AppMetadata>('appMetadata');
         await meta.put({
           key: 'schemaVersion',

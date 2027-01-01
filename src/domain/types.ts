@@ -161,43 +161,91 @@ export interface GoalSettings {
   updatedAt: string;
 }
 
+export type AchievementCategory =
+  | 'daily-salah'
+  | 'qaza-journey'
+  | 'adhkar-dhikr'
+  | 'quran-reading'
+  | 'consistency'
+  | 'personal-goals'
+  | 'xp-milestones';
+
 export type AchievementId =
+  // Daily Salah
+  | 'salah-first'
+  | 'peaceful-day'
+  | 'salah-10'
+  | 'salah-50'
+  | 'salah-100'
+  | 'salah-250'
+  | 'salah-500'
+  | 'salah-1000'
+  | 'salah-fajr-30'
+  // Qaza Journey
   | 'first-step'
   | 'little-bloom'
+  | 'qaza-25'
   | 'growing-faith'
   | 'shining-star'
+  | 'qaza-250'
   | 'flourishing-garden'
   | 'full-bloom'
+  | 'qaza-2500'
   | 'golden-journey'
-  | 'peaceful-day'
-  | 'consistent-week'
-  | 'monthly-milestone'
   | 'completed-chapter'
   | 'year-of-progress'
   | 'journey-complete'
-  // New Ibadah & XP achievements
+  // Adhkar & Dhikr
   | 'first-adhkar'
+  | 'adhkar-routine-builder'
   | 'morning-light'
   | 'evening-peace'
+  | 'adhkar-after-salah'
+  | 'adhkar-before-sleep'
+  | 'dhikr-50'
   | 'dhikr-100'
   | 'dhikr-500'
   | 'dhikr-1000'
+  | 'dhikr-5000'
+  // Quran Reading
+  | 'quran-first-ayah'
   | 'first-quran'
+  | 'quran-50-ayahs'
+  | 'quran-100-ayahs'
+  | 'quran-500-ayahs'
+  | 'quran-1000-ayahs'
+  | 'quran-3000-ayahs'
+  | 'quran-first-surah'
+  | 'quran-5-surahs'
+  | 'quran-first-juz'
   | 'quran-1h'
   | 'quran-10h'
   | 'quran-30h'
-  | 'xp-500'
-  | 'xp-2500'
-  // Interactive Quran Reader achievements
-  | 'quran-first-ayah'
-  | 'quran-first-surah'
-  | 'quran-first-juz'
-  | 'quran-10-day'
-  | 'quran-100-ayahs'
-  | 'quran-1000-ayahs'
+  | 'quran-complete'
+  // Consistency
+  | 'salah-streak-3'
+  | 'consistent-week'
+  | 'salah-streak-14'
+  | 'salah-streak-30'
+  | 'quran-streak-3'
   | 'quran-streak-7'
   | 'quran-streak-30'
-  | 'quran-complete';
+  // Personal Goals
+  | 'goal-first-qaza-day'
+  | 'goal-7-qaza-days'
+  | 'goal-30-qaza-days'
+  | 'monthly-milestone'
+  | 'quran-10-day'
+  | 'goal-quran-7-days'
+  | 'goal-custom-dhikr'
+  // XP Milestones
+  | 'xp-50'
+  | 'xp-100'
+  | 'xp-500'
+  | 'xp-1000'
+  | 'xp-2500'
+  | 'xp-5000'
+  | 'xp-10000';
 
 export interface EarnedAchievement {
   id: AchievementId;
@@ -231,25 +279,66 @@ export type AdhkarCategory =
   | 'after-salah'
   | 'before-sleep'
   | 'after-waking'
+  | 'protection'
+  | 'rizq'
+  | 'knowledge'
+  | 'imaan'
+  | 'forgiveness'
+  | 'gratitude'
+  | 'patience'
+  | 'distress'
+  | 'health'
+  | 'guidance'
+  | 'family'
   | 'general';
+
+export type AdhkarSubcategory =
+  | 'protection-evil'
+  | 'protection-sihr'
+  | 'protection-shaytan'
+  | 'protection-harm'
+  | 'protection-evil-eye';
+
+export type AdhkarRoutineSchedule =
+  | 'daily'
+  | 'morning'
+  | 'evening'
+  | 'after-salah'
+  | 'weekly';
 
 export interface VerifiedAdhkarItem {
   id: string;
   category: AdhkarCategory;
+  subcategory?: AdhkarSubcategory;
   title: string;
   arabic: string;
   transliteration: string;
   translation: string;
-  /** Strictly 'Sahih al-Bukhari' or 'Sahih Muslim' per religious content policy */
-  sourceCollection: 'Sahih al-Bukhari' | 'Sahih Muslim';
+  /** Strictly 'The Quran', 'Sahih al-Bukhari', or 'Sahih Muslim' per religious content policy */
+  sourceCollection: 'The Quran' | 'Sahih al-Bukhari' | 'Sahih Muslim';
   referenceNumber: string;
   sourceUrl: string;
   quranReference?: string;
-  /** Prescribed repetition count strictly supported by the narration (1 if no multi-repeat prescribed) */
+  /** Prescribed repetition count strictly supported by the source (1 if no multi-repeat prescribed) */
   prescribedCount: number;
-  /** True only when the Hadith explicitly specifies a multi-repetition count (e.g. 3, 33, 34, 100) */
+  /** True only when the source explicitly specifies a multi-repetition count (e.g. 3, 7, 33, 34, 100) */
   hasPrescribedMultiple: boolean;
+  /** False when no specific repetition count is prescribed by the Quran/Hadith (general Dua/Dhikr) */
+  hasPrescribedCount?: boolean;
   contextNote: string;
+}
+
+export interface DailyAdhkarRoutineItem {
+  /** References VerifiedAdhkarItem.id */
+  adhkarId: string;
+  schedule: AdhkarRoutineSchedule;
+  /** Optional days of week (0 = Sun .. 6 = Sat) when schedule === 'weekly' */
+  daysOfWeek?: number[];
+  /** Optional personal repetition goal — UI clearly distinguishes this from prescribed religious counts */
+  personalTargetCount?: number | null;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AdhkarDailyLog {
@@ -442,6 +531,7 @@ export interface BackupPayload {
     appMetadata: AppMetadata[];
     adhkarLogs?: AdhkarDailyLog[];
     adhkarFavorites?: AdhkarFavorite[];
+    adhkarRoutine?: DailyAdhkarRoutineItem[];
     customDhikr?: CustomDhikrItem[];
     customDhikrLogs?: CustomDhikrLog[];
     quranSessions?: QuranSession[];

@@ -106,25 +106,28 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     );
     expect(hasOverflow).toBe(false);
 
+    const dismissStickerIfOpen = async () => {
+      const btn = page.getByRole('button', { name: /Add to Sticker Album/i });
+      for (let i = 0; i < 5; i++) {
+        try {
+          await btn.waitFor({ state: 'visible', timeout: i === 0 ? 1200 : 350 });
+          await btn.click({ timeout: 2500 });
+          await page.waitForTimeout(350);
+        } catch {
+          break;
+        }
+      }
+    };
+
     // 3. Today Mode: Complete Fajr, mark Dhuhr Missed, verify single Menstruation toggle (NO per-card Exempt button!)
     await page.getByRole('button', { name: /Toggle Fajr completed/i }).click();
+    await dismissStickerIfOpen();
     await expect(page.getByRole('button', { name: /^Exempt$/i })).toHaveCount(0);
 
     // 4. Switch to Qaza Mode on Dashboard (Main Qaza Countdown & Daily Activity & Goals stay visible!)
     await page.getByRole('tab', { name: /^Qaza$/i }).click();
     await expect(page.getByLabel('Main Qaza Countdown')).toBeVisible();
     await expect(page.getByLabel('Daily Activity and Goals')).toBeVisible();
-
-    const dismissStickerIfOpen = async () => {
-      const btn = page.getByRole('button', { name: /Add to Sticker Album/i });
-      try {
-        await btn.waitFor({ state: 'visible', timeout: 2000 });
-        await btn.click();
-        await expect(btn).toBeHidden({ timeout: 3000 });
-      } catch {
-        // No sticker modal popped up for this action
-      }
-    };
 
     // Tap +1 Isha twice -> Isha completed today = 2, remaining full days does NOT falsely drop!
     const logIshaBtn = page.getByRole('button', { name: /Log one Isha Qaza/i });
@@ -141,19 +144,38 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.getByRole('button', { name: /Log all five Qaza prayers/i }).click();
     await dismissStickerIfOpen();
 
-    // 5. Switch to Adhkar Mode on Dashboard: verify compact checklist, open Expanded Reading Sheet, count & complete!
+    // 5. Switch to Adhkar Mode on Dashboard: verify My Daily starts empty (not auto-populated), switch to Morning, open Expanded Reading Sheet, add to routine, count & complete!
     await page.getByRole('tab', { name: /^Adhkar$/i }).click();
+    await expect(page.getByText(/Your personal daily Adhkar list is empty/i)).toBeVisible();
+    await page.getByRole('button', { name: /^Morning$/i }).click();
     await expect(page.getByText(/Sahih al-Bukhari 6306/i)).toBeVisible();
     // Open Expanded Adhkar Reading Sheet via card body
     await page.getByRole('button', { name: /Read and count Sayyidul Istighfar/i }).click();
     await expect(page.getByRole('dialog', { name: /Sayyidul Istighfar/i })).toBeVisible();
     await expect(page.getByText(/English Translation/i)).toBeVisible();
+    await page.getByRole('button', { name: /Add to My Daily Adhkar/i }).click();
     await page.getByRole('button', { name: /Tap to Count/i }).click();
     await dismissStickerIfOpen();
     await page.getByRole('button', { name: /Close Adhkar reading view/i }).click();
     // Also test one-tap circular completion on second Adhkar!
     await page.getByRole('button', { name: /Complete all repetitions of Entering the Morning/i }).click();
     await dismissStickerIfOpen();
+
+    // 5b. Visit full Adhkar Library: verify Protection subcategories & My Daily Adhkar tab
+    await page.locator('a[href="#/adhkar"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /Adhkar & Dua Library/i })).toBeVisible();
+    await page.getByRole('button', { name: /^Protection\b/i }).click();
+    await expect(page.getByRole('button', { name: /Protection from Evil Eye|Protection from the Evil Eye/i })).toBeVisible();
+    await page.getByRole('button', { name: /Protection from the Evil Eye/i }).click();
+    await expect(page.getByText(/Sahih al-Bukhari 3371/i)).toBeVisible();
+    await page.getByRole('tab', { name: /My Daily Adhkar/i }).click();
+    await expect(page.getByText(/Sayyidul Istighfar/i)).toBeVisible();
+
+    // 5c. Visit Sticker Collection: verify 68 stickers organized across 7 categories
+    await page.locator('a[href="#/achievements"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /Sticker Collection/i })).toBeVisible();
+    await expect(page.getByText(/68 Original Stickers/i)).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Personal Goals/i })).toBeVisible();
 
     // 6. Verify Daily Salah Menstruation Toggle (single toggle at top, zero per-card Exempt buttons!)
     await page.locator('a[href="#/salah"]:visible').first().click();
@@ -295,7 +317,7 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await context.setOffline(true);
     await expect(page.getByText(/Offline mode active/i)).toBeVisible();
     await page.locator('a[href="#/adhkar"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Adhkar & Dhikr/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Adhkar & Dua Library/i })).toBeVisible();
     await page.locator('a[href="#/quran"]:visible').first().click();
     await expect(page.getByRole('heading', { name: /Interactive Quran Reader/i })).toBeVisible();
     await page.getByRole('button', { name: /Continue Reading/i }).click();

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  BookmarkCheck,
+  BookmarkPlus,
   CheckCircle2,
   ExternalLink,
   Heart,
@@ -12,18 +14,20 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { VerifiedAdhkarItem } from '../../domain/types';
+import type { DailyAdhkarRoutineItem, VerifiedAdhkarItem } from '../../domain/types';
 
 interface AdhkarReadingSheetProps {
   item: VerifiedAdhkarItem | null;
   count: number;
   isFavorite: boolean;
+  routineItem?: DailyAdhkarRoutineItem | null;
   hasNext: boolean;
   onClose: () => void;
   onIncrement: () => void;
   onUndo: () => void;
   onToggleCompleteAll: () => void;
   onToggleFavorite: () => void;
+  onToggleRoutine?: () => void;
   onNext: () => void;
 }
 
@@ -37,18 +41,20 @@ const ARABIC_SIZES = [
 /**
  * Elegant bottom sheet on mobile and spacious dialog on iPad/desktop.
  * Keeps the reading content scrollable while pinning the tap-to-count footer so
- * the counter is ALWAYS reachable without scrolling away!
+ * the counter is ALWAYS reachable without scrolling away.
  */
 export const AdhkarReadingSheet: React.FC<AdhkarReadingSheetProps> = ({
   item,
   count,
   isFavorite,
+  routineItem,
   hasNext,
   onClose,
   onIncrement,
   onUndo,
   onToggleCompleteAll,
   onToggleFavorite,
+  onToggleRoutine,
   onNext,
 }) => {
   const [arabicSizeIdx, setArabicSizeIdx] = useState<number>(() => {
@@ -70,8 +76,18 @@ export const AdhkarReadingSheet: React.FC<AdhkarReadingSheetProps> = ({
 
   if (!item) return null;
 
-  const completed = count >= item.prescribedCount;
-  const pct = Math.min(100, Math.round((count / item.prescribedCount) * 100));
+  const effectiveTarget = Math.max(1, routineItem?.personalTargetCount ?? item.prescribedCount);
+  const hasPersonalGoal =
+    typeof routineItem?.personalTargetCount === 'number' &&
+    routineItem.personalTargetCount > 0;
+  const completed = count >= effectiveTarget;
+  const pct = Math.min(100, Math.round((count / effectiveTarget) * 100));
+
+  const prescribedLabel = item.hasPrescribedMultiple
+    ? `Prescribed: ${item.prescribedCount}×`
+    : item.hasPrescribedCount === false
+      ? 'No fixed count prescribed'
+      : '1× per narration';
 
   const changeArabicSize = (delta: number) => {
     setArabicSizeIdx((prev) => {
@@ -146,6 +162,33 @@ export const AdhkarReadingSheet: React.FC<AdhkarReadingSheetProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {onToggleRoutine && (
+                <button
+                  type="button"
+                  onClick={onToggleRoutine}
+                  aria-label={
+                    routineItem ? 'Remove from My Daily Adhkar' : 'Add to My Daily Adhkar'
+                  }
+                  aria-pressed={Boolean(routineItem)}
+                  className={`h-9 px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                    routineItem
+                      ? 'bg-[var(--status-done-soft)] border-[var(--status-done)]/40 text-[var(--status-done)]'
+                      : 'bg-[var(--bg-surface-alt)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]'
+                  }`}
+                >
+                  {routineItem ? (
+                    <>
+                      <BookmarkCheck className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">In Routine</span>
+                    </>
+                  ) : (
+                    <>
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Add to Daily</span>
+                    </>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleFavorite}
@@ -246,7 +289,7 @@ export const AdhkarReadingSheet: React.FC<AdhkarReadingSheetProps> = ({
               </div>
             </div>
 
-            {/* Strictly Verified Bukhari / Muslim Source & Link */}
+            {/* Strictly Verified Source & Prescribed vs Personal Goal Badges */}
             <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
               <a
                 href={item.sourceUrl}
@@ -259,20 +302,23 @@ export const AdhkarReadingSheet: React.FC<AdhkarReadingSheetProps> = ({
                 </span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
-              {item.quranReference && (
+              {item.quranReference && item.sourceCollection !== 'The Quran' && (
                 <span className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-alt)] text-[var(--text-secondary)] font-medium">
                   {item.quranReference}
                 </span>
               )}
               <span className="px-2.5 py-1 rounded-full bg-[var(--bg-surface-alt)] text-[var(--text-muted)]">
-                {item.hasPrescribedMultiple
-                  ? `Prescribed: ${item.prescribedCount}×`
-                  : '1× per narration'}
+                {prescribedLabel}
               </span>
+              {hasPersonalGoal && (
+                <span className="px-2.5 py-1 rounded-full bg-[var(--accent-warm-soft)] text-[var(--text-primary)] font-medium">
+                  Personal goal: {routineItem!.personalTargetCount}× (custom)
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Pinned Counter Footer (Always Accessible Even While Reading Long Text!) */}
+          {/* Pinned Counter Footer */}
           <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 space-y-2.5">
             <div className="h-1.5 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
               <div
@@ -313,8 +359,8 @@ export const AdhkarReadingSheet: React.FC<AdhkarReadingSheetProps> = ({
                 {completed ? <Sparkles className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                 <span>
                   {completed
-                    ? `Completed (${count}/${item.prescribedCount})`
-                    : `Tap to Count · ${count} / ${item.prescribedCount}`}
+                    ? `Completed (${count}/${effectiveTarget})`
+                    : `Tap to Count · ${count} / ${effectiveTarget}`}
                 </span>
               </button>
 
