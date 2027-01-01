@@ -64,10 +64,32 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await expect(page.getByText(/Assalamu Alaikum, Nadia/i)).toBeVisible();
     await page.getByRole('button', { name: /Open My Salah Journal/i }).click();
 
-    // 2. Dashboard: Oversized Main Qaza Countdown is visible at the top!
-    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Nadia/i })).toBeVisible();
-    await expect(page.getByLabel('Main Qaza Countdown')).toBeVisible();
+    // 2. Dashboard exact vertical order verification:
+    //    (1) Greeting -> (2) Main Qaza Countdown -> (3) Daily Activity & Goals -> (4) Today|Qaza|Adhkar Toggle -> (5) Controls -> (6) Analytics -> (7) Recent Stickers
+    const greetingHeading = page.getByRole('heading', { name: /Assalamu Alaikum, Nadia/i });
+    const countdownEl = page.getByLabel('Main Qaza Countdown');
+    const dailyGoalsEl = page.getByLabel('Daily Activity and Goals');
+    const toggleEl = page.getByRole('tablist', { name: /Daily Ibadah Workspace Mode/i });
+    const analyticsEl = page.getByLabel('Analytics and Progress Graphs');
+
+    await expect(greetingHeading).toBeVisible();
+    await expect(countdownEl).toBeVisible();
+    await expect(dailyGoalsEl).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Daily Activity & Goals/i })).toHaveCount(1);
     await expect(page.getByText(/prayer days remaining/i)).toBeVisible();
+
+    const boxes = await Promise.all([
+      greetingHeading.boundingBox(),
+      countdownEl.boundingBox(),
+      dailyGoalsEl.boundingBox(),
+      toggleEl.boundingBox(),
+      analyticsEl.boundingBox(),
+    ]);
+    expect(boxes.every(Boolean)).toBe(true);
+    expect(boxes[0]!.y).toBeLessThan(boxes[1]!.y);
+    expect(boxes[1]!.y).toBeLessThan(boxes[2]!.y);
+    expect(boxes[2]!.y).toBeLessThan(boxes[3]!.y);
+    expect(boxes[3]!.y).toBeLessThan(boxes[4]!.y);
 
     // Zero horizontal overflow check
     const hasOverflow = await page.evaluate(
@@ -79,9 +101,10 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.getByRole('button', { name: /Toggle Fajr completed/i }).click();
     await expect(page.getByRole('button', { name: /^Exempt$/i })).toHaveCount(0);
 
-    // 4. Switch to Qaza Mode on Dashboard (Main Qaza Countdown stays visible!)
+    // 4. Switch to Qaza Mode on Dashboard (Main Qaza Countdown & Daily Activity & Goals stay visible!)
     await page.getByRole('tab', { name: /^Qaza$/i }).click();
     await expect(page.getByLabel('Main Qaza Countdown')).toBeVisible();
+    await expect(page.getByLabel('Daily Activity and Goals')).toBeVisible();
 
     const dismissStickerIfOpen = async () => {
       const btn = page.getByRole('button', { name: /Add to Sticker Album/i });

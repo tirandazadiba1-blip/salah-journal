@@ -598,6 +598,105 @@ export const DashboardPage: React.FC = () => {
         </div>
       </section>
 
+      {/* 3. DAILY ACTIVITY & GOALS SUMMARY (Always visible regardless of selected toggle) */}
+      <section
+        aria-label="Daily Activity and Goals"
+        className="journal-card p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold leading-tight">
+              Daily Activity &amp; Goals
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Today&apos;s progress across Salah, Qaza, Adhkar, and Quran
+            </p>
+          </div>
+          <Link
+            to="/qaza?tab=goals"
+            className="text-xs font-semibold text-[var(--accent-primary)] hover:underline"
+          >
+            {activeGoal.isComplete
+              ? 'Qaza Complete'
+              : `Est: ${formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays, activeGoal.estimatedRemainingDays)} (${activeGoal.estimatedCompletionDate ? formatShortDate(activeGoal.estimatedCompletionDate) : '—'})`} →
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {[
+            {
+              label: 'Salah',
+              done: todayProgress.completed,
+              target: todayProgress.applicable,
+              sublabel:
+                todayProgress.applicable === 0
+                  ? 'Exempt day'
+                  : todayProgress.completed >= todayProgress.applicable
+                    ? 'All done today'
+                    : `${todayProgress.applicable - todayProgress.completed} remaining`,
+              to: '/salah',
+            },
+            {
+              label: 'Qaza',
+              done: qazaTodayTotal,
+              target: activeGoal.dailyExtraTarget,
+              sublabel:
+                activeGoal.dailyExtraTarget <= 0
+                  ? 'Goal complete'
+                  : qazaTodayTotal >= activeGoal.dailyExtraTarget
+                    ? 'Daily target met'
+                    : `${activeGoal.dailyExtraTarget - qazaTodayTotal} prayers left`,
+              to: '/qaza',
+            },
+            {
+              label: 'Adhkar',
+              done: todayAdhkarCompletedCards + customDailyCompleted,
+              target: 7 + customDailyTargetsTotal,
+              sublabel:
+                todayAdhkarCompletedCards + customDailyCompleted >= 7 + customDailyTargetsTotal
+                  ? 'Daily goal met'
+                  : `${7 + customDailyTargetsTotal - (todayAdhkarCompletedCards + customDailyCompleted)} remaining`,
+              to: '/adhkar',
+            },
+            {
+              label: 'Quran',
+              done: quranStats.ayahsReadToday,
+              target: quranSettings.dailyAyahGoal,
+              sublabel: `${quranMinutesToday}m · ${quranStats.currentStreak}d streak · ${quranStats.completionPercent}%`,
+              to: '/quran',
+            },
+          ].map((g) => {
+            const pct =
+              g.target <= 0
+                ? g.label === 'Salah' || g.label === 'Qaza'
+                  ? 100
+                  : 0
+                : Math.min(100, Math.round((g.done / g.target) * 100));
+            return (
+              <Link
+                key={g.label}
+                to={g.to}
+                className="journal-card-soft p-3 space-y-1.5 hover:border-[var(--accent-primary)] transition-colors"
+              >
+                <div className="flex items-center justify-between text-xs gap-1">
+                  <span className="font-semibold text-[var(--text-primary)]">{g.label}</span>
+                  <span className="font-rounded font-bold text-[var(--accent-primary)]">
+                    {g.target > 0 ? `${g.done}/${g.target}` : 'Done'}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <p className="text-[10px] text-[var(--text-muted)] truncate">{g.sublabel}</p>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Unresolved Past Days Alert */}
       {unresolvedDays.length > 0 && (
         <Link
@@ -614,7 +713,7 @@ export const DashboardPage: React.FC = () => {
         </Link>
       )}
 
-      {/* 3. SEGMENTED WORKSPACE TOGGLE: TODAY | QAZA | ADHKAR */}
+      {/* 4. SEGMENTED WORKSPACE TOGGLE: TODAY | QAZA | ADHKAR */}
       <div
         role="tablist"
         aria-label="Daily Ibadah Workspace Mode"
@@ -995,147 +1094,55 @@ export const DashboardPage: React.FC = () => {
         )}
       </section>
 
-      {/* 5. COMBINED DAILY ACTIVITY & GOALS + ANALYTICS (Real Stored Data Only!) */}
-      <section className="space-y-4">
-        {/* Combined Daily Goals Progress Across All 5 Ibadah Pillars */}
-        <div className="journal-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-2xl font-bold">Daily Activity &amp; Goals</h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Completed vs. remaining goals today across Salah, Qaza, Adhkar, Custom Dhikr, and Quran
-              </p>
+      {/* 6. ANALYTICS AND PROGRESS GRAPHS (Real Stored Data Only — No Duplicate Summary) */}
+      <section aria-label="Analytics and Progress Graphs" className="space-y-4">
+        {/* Interactive Recent Day Analytics Review + Date Picker Filter */}
+        <div className="journal-card p-4 sm:p-5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[var(--text-secondary)]">
+                Review Day ({reviewedDayKey === todayKey ? 'Today' : formatShortDate(reviewedDayKey)})
+              </span>
+              <div className="w-48">
+                <DatePicker
+                  ariaLabel="Select analytics date to review"
+                  value={reviewedDayKey}
+                  max={todayKey}
+                  onChange={(dk) => dk && setReviewedDayKey(dk)}
+                />
+              </div>
             </div>
-            <Link to="/qaza?tab=goals" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
-              {activeGoal.isComplete
-                ? 'Qaza Complete'
-                : `Est: ${formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays, activeGoal.estimatedRemainingDays)} (${activeGoal.estimatedCompletionDate ? formatShortDate(activeGoal.estimatedCompletionDate) : '—'})`} →
-            </Link>
+            <span className="text-[var(--text-muted)]">
+              Salah {reviewedDayStats.salahApplicable === 0 ? 'Exempt' : `${reviewedDayStats.salahDone}/${reviewedDayStats.salahApplicable}`} · Qaza +{reviewedDayStats.qazaDay} · Adhkar {reviewedDayStats.adhkarDay} · Quran {reviewedDayStats.quranMinsDay}m
+            </span>
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            {[
-              {
-                label: 'Salah',
-                done: todayProgress.completed,
-                target: todayProgress.applicable,
-                unit: todayProgress.applicable === 0 ? 'Exempt' : 'prayers',
-                to: '/salah',
-              },
-              {
-                label: 'Qaza',
-                done: qazaTodayTotal,
-                target: activeGoal.dailyExtraTarget,
-                unit: 'prayers',
-                to: '/qaza',
-              },
-              {
-                label: 'Adhkar',
-                done: todayAdhkarCompletedCards,
-                target: 7,
-                unit: 'cards',
-                to: '/adhkar',
-              },
-              {
-                label: 'Custom Dhikr',
-                done: customDailyCompleted,
-                target: customDailyTargetsTotal,
-                unit: customDailyTargetsTotal === 0 ? 'none set' : 'targets',
-                to: '/adhkar',
-              },
-              {
-                label: 'Quran',
-                done: quranStats.ayahsReadToday,
-                target: quranSettings.dailyAyahGoal,
-                unit: `Ayahs · ${quranMinutesToday}m · ${quranStats.currentStreak}d streak · ${quranStats.completionPercent}%`,
-                to: '/quran',
-              },
-            ].map((g) => {
+          <div className="grid grid-cols-7 gap-1.5">
+            {weeklySalahConsistency.map((d) => {
+              const selected = d.dateKey === reviewedDayKey;
               const pct =
-                g.target <= 0
-                  ? g.label === 'Salah'
-                    ? 100
-                    : 0
-                  : Math.min(100, Math.round((g.done / g.target) * 100));
-              const remaining = Math.max(0, g.target - g.done);
+                d.applicable === 0 ? 100 : Math.round((d.done / d.applicable) * 100);
               return (
-                <Link
-                  key={g.label}
-                  to={g.to}
-                  className="journal-card-soft p-3 space-y-1.5 hover:border-[var(--accent-primary)] transition-colors"
+                <button
+                  key={d.dateKey}
+                  type="button"
+                  onClick={() => setReviewedDayKey(d.dateKey)}
+                  className={`rounded-xl p-1.5 border text-center transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/60'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-alt)]/50 hover:border-[var(--border-strong)]'
+                  }`}
                 >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[var(--text-primary)]">{g.label}</span>
-                    <span className="font-rounded font-bold text-[var(--accent-primary)]">
-                      {g.target > 0 ? `${g.done}/${g.target}` : g.unit}
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                  <p className="text-[10px] text-[var(--text-muted)]">{d.label}</p>
+                  <p className="font-rounded font-bold text-xs">{Number(d.dateKey.slice(8, 10))}</p>
+                  <div className="h-1.5 rounded-full bg-[var(--bg-surface)] mt-1 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                      className="h-full bg-[var(--accent-primary)]"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <p className="text-[10px] text-[var(--text-muted)]">
-                    {g.target <= 0
-                      ? g.unit
-                      : remaining === 0
-                        ? 'Daily goal met'
-                        : `${remaining} ${g.unit} left`}
-                  </p>
-                </Link>
+                </button>
               );
             })}
-          </div>
-
-          {/* Interactive Recent 7-Day Activity Review Strip + Custom Date Picker Filter */}
-          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-[var(--text-secondary)]">
-                  Review Day ({reviewedDayKey === todayKey ? 'Today' : formatShortDate(reviewedDayKey)})
-                </span>
-                <div className="w-48">
-                  <DatePicker
-                    ariaLabel="Select analytics date to review"
-                    value={reviewedDayKey}
-                    max={todayKey}
-                    onChange={(dk) => dk && setReviewedDayKey(dk)}
-                  />
-                </div>
-              </div>
-              <span className="text-[var(--text-muted)]">
-                Salah {reviewedDayStats.salahApplicable === 0 ? 'Exempt' : `${reviewedDayStats.salahDone}/${reviewedDayStats.salahApplicable}`} · Qaza +{reviewedDayStats.qazaDay} · Adhkar {reviewedDayStats.adhkarDay} · Quran {reviewedDayStats.quranMinsDay}m
-              </span>
-            </div>
-            <div className="grid grid-cols-7 gap-1.5">
-              {weeklySalahConsistency.map((d) => {
-                const selected = d.dateKey === reviewedDayKey;
-                const pct =
-                  d.applicable === 0 ? 100 : Math.round((d.done / d.applicable) * 100);
-                return (
-                  <button
-                    key={d.dateKey}
-                    type="button"
-                    onClick={() => setReviewedDayKey(d.dateKey)}
-                    className={`rounded-xl p-1.5 border text-center transition-colors cursor-pointer ${
-                      selected
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/60'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-alt)]/50 hover:border-[var(--border-strong)]'
-                    }`}
-                  >
-                    <p className="text-[10px] text-[var(--text-muted)]">{d.label}</p>
-                    <p className="font-rounded font-bold text-xs">{Number(d.dateKey.slice(8, 10))}</p>
-                    <div className="h-1.5 rounded-full bg-[var(--bg-surface)] mt-1 overflow-hidden">
-                      <div
-                        className="h-full bg-[var(--accent-primary)]"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
           </div>
         </div>
 
