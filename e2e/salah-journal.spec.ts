@@ -18,12 +18,21 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.getByRole('button', { name: /Continue$/i }).click();
 
     await page.getByLabel('Your Name').fill('Nadia');
-    await page.getByLabel('Date of Birth').fill('2002-05-15');
+    // Verify ZERO native browser date inputs exist and select birthday via custom theme-aware DatePicker!
+    await expect(page.locator('input[type="date"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open calendar' }).click();
+    await expect(page.getByRole('dialog', { name: /Date of Birth calendar/i })).toBeVisible();
+    await page.getByLabel('Select year').selectOption('1997');
+    await page.getByLabel('Select month').selectOption('7');
+    await page.getByRole('gridcell', { name: /31 July 1997/i }).click();
+    await expect(page.getByLabel('Date of Birth')).toHaveValue('31 July 1997');
     await page.getByRole('button', { name: /Continue$/i }).click();
 
     // Pick custom recent date (2026-12-22 -> 10 historical days before 2027-01-01 = 50 prayers!)
     await page.getByRole('button', { name: /Choose a custom starting date/i }).click();
-    await page.getByLabel('Custom Starting Date').fill('2026-12-22');
+    await expect(page.locator('input[type="date"]')).toHaveCount(0);
+    await page.getByLabel('Custom Starting Date').fill('22 December 2026');
+    await page.getByLabel('Custom Starting Date').blur();
     await page.getByRole('button', { name: /Continue$/i }).click();
 
     // Step 4: "Calculate Your Missed Prayers" (verify non-zero balance shown!)
@@ -183,6 +192,7 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     // 9. Export JSON backup in Settings & restore into a SECOND independent browser profile!
     await page.locator('a[href="#/settings"]:visible').first().click();
     await expect(page.getByRole('heading', { name: /Settings & Sync/i })).toBeVisible();
+    await expect(page.locator('input[type="date"]')).toHaveCount(0);
     await expect(page.getByText(/Google Drive Sync \(Optional\)/i)).toBeVisible();
 
     const downloadPromise = page.waitForEvent('download');

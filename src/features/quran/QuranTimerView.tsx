@@ -33,6 +33,7 @@ import { updateProfileFields } from '../../services/journalService';
 import { logPhysicalQuranReading } from '../../services/quranProgressService';
 import { useAppStore } from '../../state/useAppStore';
 import { THEMES } from '../../themes/themes';
+import { DatePicker } from '../../components/ui/DatePickerInput';
 import { formatShortDate, shiftDateKey } from '../../utils/dates';
 
 function formatClock(totalSeconds: number): string {
@@ -75,9 +76,16 @@ export const QuranTimerView: React.FC<QuranTimerViewProps> = ({
   const [ayahNote, setAyahNote] = useState(activeSession?.ayahNotes ?? '');
 
   // Physical Mushaf quick log form
+  const [physDate, setPhysDate] = useState(todayKey);
   const [physMinutes, setPhysMinutes] = useState(15);
   const [physSurah, setPhysSurah] = useState('');
   const [physAyah, setPhysAyah] = useState('');
+  const [historyFilterDate, setHistoryFilterDate] = useState('');
+
+  const filteredSessions = useMemo(() => {
+    if (!historyFilterDate) return completedSessions;
+    return completedSessions.filter((s) => s.dateKey === historyFilterDate);
+  }, [completedSessions, historyFilterDate]);
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -154,7 +162,7 @@ export const QuranTimerView: React.FC<QuranTimerViewProps> = ({
       durationMinutes: physMinutes,
       surah: physSurah,
       ayahNotes: physAyah,
-      dateKey: todayKey,
+      dateKey: physDate || todayKey,
     });
     setPhysSurah('');
     setPhysAyah('');
@@ -306,6 +314,13 @@ export const QuranTimerView: React.FC<QuranTimerViewProps> = ({
           </div>
 
           <form onSubmit={handleLogPhysical} className="space-y-3 text-xs">
+            <DatePicker
+              label="Reading Date"
+              value={physDate}
+              max={todayKey}
+              onChange={(dk) => dk && setPhysDate(dk)}
+              required
+            />
             <label className="block">
               <span className="block font-semibold text-[var(--text-secondary)] mb-1">
                 Minutes Read
@@ -395,14 +410,28 @@ export const QuranTimerView: React.FC<QuranTimerViewProps> = ({
 
       {/* Session History */}
       <section className="journal-card p-5 sm:p-6 space-y-3">
-        <h2 className="text-2xl font-bold">Reading Session History</h2>
-        {completedSessions.length === 0 ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h2 className="text-2xl font-bold">Reading Session History</h2>
+          <div className="w-full sm:w-56">
+            <DatePicker
+              ariaLabel="Filter Quran reading history by date"
+              value={historyFilterDate}
+              max={todayKey}
+              placeholder="Filter by date…"
+              clearable
+              onChange={setHistoryFilterDate}
+            />
+          </div>
+        </div>
+        {filteredSessions.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)]">
-            No completed Quran reading sessions recorded yet.
+            {historyFilterDate
+              ? 'No Quran reading sessions recorded on that date.'
+              : 'No completed Quran reading sessions recorded yet.'}
           </p>
         ) : (
           <div className="space-y-2.5">
-            {completedSessions.slice(0, 25).map((s) => {
+            {filteredSessions.slice(0, 25).map((s) => {
               const mins = Math.max(0, Math.round(s.durationSeconds / 60));
               const isEditing = editingId === s.id;
               return (

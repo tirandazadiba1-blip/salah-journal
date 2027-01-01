@@ -78,6 +78,7 @@ import {
 } from '../../utils/dates';
 import { StickerArtwork } from '../../components/artwork/StickerArtwork';
 import { ThemeCornerMotif } from '../../components/artwork/ThemeDecorations';
+import { DatePicker } from '../../components/ui/DatePickerInput';
 
 type WorkspaceMode = 'today' | 'qaza' | 'adhkar';
 type QuickAdhkarTab = 'morning' | 'evening' | 'after-salah' | 'general' | 'custom';
@@ -1087,12 +1088,22 @@ export const DashboardPage: React.FC = () => {
             })}
           </div>
 
-          {/* Interactive Recent 7-Day Activity Review Strip */}
+          {/* Interactive Recent 7-Day Activity Review Strip + Custom Date Picker Filter */}
           <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                Review Recent Days ({reviewedDayKey === todayKey ? 'Today' : formatShortDate(reviewedDayKey)})
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  Review Day ({reviewedDayKey === todayKey ? 'Today' : formatShortDate(reviewedDayKey)})
+                </span>
+                <div className="w-48">
+                  <DatePicker
+                    ariaLabel="Select analytics date to review"
+                    value={reviewedDayKey}
+                    max={todayKey}
+                    onChange={(dk) => dk && setReviewedDayKey(dk)}
+                  />
+                </div>
+              </div>
               <span className="text-[var(--text-muted)]">
                 Salah {reviewedDayStats.salahApplicable === 0 ? 'Exempt' : `${reviewedDayStats.salahDone}/${reviewedDayStats.salahApplicable}`} · Qaza +{reviewedDayStats.qazaDay} · Adhkar {reviewedDayStats.adhkarDay} · Quran {reviewedDayStats.quranMinsDay}m
               </span>

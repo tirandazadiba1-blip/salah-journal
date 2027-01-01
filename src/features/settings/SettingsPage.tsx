@@ -643,6 +643,7 @@ export const SettingsPage: React.FC = () => {
             <DatePickerInput
               id="set-dob"
               label={`Date of Birth (Age: ${isValidDateKey(dob) ? calculateAge(dob, todayKey) : '—'})`}
+              min="1920-01-01"
               max={todayKey}
               value={dob}
               onChange={setDob}

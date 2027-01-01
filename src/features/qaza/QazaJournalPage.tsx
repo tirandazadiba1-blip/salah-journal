@@ -17,6 +17,7 @@ import {
 import { revertQazaTransaction } from '../../services/journalService';
 import { useAppStore } from '../../state/useAppStore';
 import { formatShortDate } from '../../utils/dates';
+import { DatePicker } from '../../components/ui/DatePickerInput';
 import { GoalPlannerPage } from '../goals/GoalPlannerPage';
 import { DayDetailModal } from './DayDetailModal';
 import { YearCalendarSection } from './YearCalendarSection';
@@ -142,7 +143,18 @@ export const QazaJournalPage: React.FC = () => {
               <div className="text-xs text-[var(--text-secondary)]">
                 Your calendar fills automatically from oldest to newest whenever you log Qaza on Home. Tap any date for manual edits.
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-48">
+                  <DatePicker
+                    ariaLabel="Jump to historical Qaza date"
+                    value={selectedDate ?? ''}
+                    min={profile?.qazaStartDate}
+                    max={todayKey}
+                    placeholder="Edit a date…"
+                    clearable
+                    onChange={(dk) => setSelectedDate(dk || null)}
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={collapseAll}

@@ -29,6 +29,7 @@ import {
 } from '../../services/journalService';
 import { getDaySlotCodes, slotCodeToDailyStatus } from '../../services/monthSlots';
 import { useAppStore } from '../../state/useAppStore';
+import { DatePicker } from '../../components/ui/DatePickerInput';
 import {
   formatDateKey,
   formatMonthTitle,
@@ -265,7 +266,20 @@ export const DailySalahPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-52">
+            <DatePicker
+              ariaLabel="Jump to Salah history date"
+              value={selectedDate}
+              max={todayKey}
+              onChange={(dk) => {
+                if (!dk) return;
+                setSelectedDate(dk);
+                setCalendarYear(getYearOfDateKey(dk));
+                setCalendarMonth(getMonthOfDateKey(dk));
+              }}
+            />
+          </div>
           {lastChange && (
             <button type="button" onClick={handleUndo} className="btn-ghost text-xs">
               <RotateCcw className="w-3.5 h-3.5" /> Undo last edit

@@ -596,6 +596,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                       id="onb-dob"
                       label="Date of Birth"
                       value={dateOfBirth}
+                      min="1920-01-01"
                       max={todayKey}
                       onChange={setDateOfBirth}
                       required
