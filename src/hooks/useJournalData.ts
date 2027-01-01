@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/database';
+import { createDefaultQuranSettings, db } from '../db/database';
 import { calculateLevelProgress } from '../domain/xpConfig';
 import { evaluateAchievements } from '../services/achievementEngine';
 import { evaluateActiveGoal } from '../services/goalEngine';
 import { computeQazaSummary, computeYearSummaries } from '../services/monthSlots';
+import { computeQuranProgressStats } from '../services/quranMetrics';
 import { getTodayDateKey } from '../utils/dates';
 
 export function useProfile() {
@@ -107,6 +108,31 @@ export function useXpTransactions() {
   return useLiveQuery(() => db.xpTransactions.orderBy('createdAt').reverse().toArray(), []) ?? [];
 }
 
+export function useQuranProgress() {
+  return useLiveQuery(() => db.quranProgress.toArray(), []) ?? [];
+}
+
+export function useQuranBookmarks() {
+  return (
+    useLiveQuery(() => db.quranBookmarks.orderBy('createdAt').reverse().toArray(), []) ?? []
+  );
+}
+
+export function useQuranFavoriteSurahs() {
+  return useLiveQuery(() => db.quranFavoriteSurahs.toArray(), []) ?? [];
+}
+
+export function useQuranSettings() {
+  const row = useLiveQuery(async () => (await db.quranSettings.get('primary')) ?? null, []);
+  return useMemo(() => row ?? createDefaultQuranSettings(), [row]);
+}
+
+export function useQuranListeningLogs() {
+  return (
+    useLiveQuery(() => db.quranListeningLogs.orderBy('createdAt').reverse().toArray(), []) ?? []
+  );
+}
+
 export function useJournalOverview() {
   const { profile, isLoading } = useProfile();
   const months = useAllPrayerMonths();
@@ -116,12 +142,27 @@ export function useJournalOverview() {
   const adhkarLogs = useAdhkarLogs();
   const customDhikrLogs = useCustomDhikrLogs();
   const quranSessions = useQuranSessions();
+  const quranProgress = useQuranProgress();
+  const quranBookmarks = useQuranBookmarks();
+  const quranFavoriteSurahs = useQuranFavoriteSurahs();
+  const quranSettings = useQuranSettings();
+  const quranListeningLogs = useQuranListeningLogs();
   const xpTransactions = useXpTransactions();
   const activeMenstruation = useActiveMenstruation();
   const todayKey = getTodayDateKey();
 
   const summary = useMemo(() => computeQazaSummary(months), [months]);
   const yearSummaries = useMemo(() => computeYearSummaries(months), [months]);
+  const quranStats = useMemo(
+    () =>
+      computeQuranProgressStats(
+        quranProgress,
+        quranSessions,
+        todayKey,
+        quranSettings.dailyAyahGoal
+      ),
+    [quranProgress, quranSessions, todayKey, quranSettings.dailyAyahGoal]
+  );
 
   const activeGoal = useMemo(
     () => evaluateActiveGoal(goalSettings ?? null, summary.outstandingByPrayer, todayKey),
@@ -156,6 +197,7 @@ export function useJournalOverview() {
       adhkarLogs,
       customDhikrLogs,
       quranSessions,
+      quranProgress,
       xpTransactions,
     }).progress;
   }, [
@@ -169,6 +211,7 @@ export function useJournalOverview() {
     adhkarLogs,
     customDhikrLogs,
     quranSessions,
+    quranProgress,
     xpTransactions,
   ]);
 
@@ -185,6 +228,12 @@ export function useJournalOverview() {
     adhkarLogs,
     customDhikrLogs,
     quranSessions,
+    quranProgress,
+    quranBookmarks,
+    quranFavoriteSurahs,
+    quranSettings,
+    quranListeningLogs,
+    quranStats,
     xpTransactions,
     totalXp,
     todayXp,

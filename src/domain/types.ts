@@ -160,7 +160,17 @@ export type AchievementId =
   | 'quran-10h'
   | 'quran-30h'
   | 'xp-500'
-  | 'xp-2500';
+  | 'xp-2500'
+  // Interactive Quran Reader achievements
+  | 'quran-first-ayah'
+  | 'quran-first-surah'
+  | 'quran-first-juz'
+  | 'quran-10-day'
+  | 'quran-100-ayahs'
+  | 'quran-1000-ayahs'
+  | 'quran-streak-7'
+  | 'quran-streak-30'
+  | 'quran-complete';
 
 export interface EarnedAchievement {
   id: AchievementId;
@@ -270,10 +280,94 @@ export interface QuranSession {
   accumulatedSeconds: number;
   /** Final confirmed seconds (editable by user after completion) */
   durationSeconds: number;
+  /** Distinguishes built-in reader sessions from physical Mushaf reading logs */
+  source?: 'reader' | 'physical';
   surah?: string;
   ayahNotes?: string;
   createdAt: string;
   completedAt: string | null;
+  updatedAt: string;
+}
+
+// =====================================
+// Interactive Quran Reader Models (v4)
+// =====================================
+
+export type QuranReadingMode = 'ayah' | 'continuous';
+export type QuranReaderSurface = 'theme' | 'light' | 'dark';
+export type QuranRepeatMode = 'none' | '3' | '5' | 'continuous';
+export type QuranTranslationOptionId = 20 | 85 | 19 | 22;
+
+export interface QuranAyahProgress {
+  /** Composite key `${surahNumber}:${ayahNumber}` (e.g. "2:255") */
+  ayahKey: string;
+  surahNumber: number;
+  ayahNumber: number;
+  juzNumber: number;
+  /** Total confirmed recitations of this Ayah (>= 1 once confirmed read; supports intentional rereading) */
+  readCount: number;
+  firstReadAt: string;
+  lastReadAt: string;
+  lastReadDateKey: string;
+  /** Distinct local calendar dates (YYYY-MM-DD) on which the user confirmed reading this Ayah */
+  readDateKeys: string[];
+  updatedAt: string;
+}
+
+export interface QuranBookmark {
+  id: string;
+  ayahKey: string;
+  surahNumber: number;
+  ayahNumber: number;
+  juzNumber: number;
+  folder: string;
+  /** Personal user reflection/note — strictly separate from authenticated Quran text */
+  personalNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuranFavoriteSurah {
+  surahNumber: number;
+  createdAt: string;
+}
+
+export interface QuranReaderSettings {
+  id: 'primary';
+  dailyAyahGoal: number;
+  readingMode: QuranReadingMode;
+  readerSurface: QuranReaderSurface;
+  distractionFree: boolean;
+  tajweedEnabled: boolean;
+  showTranslation: boolean;
+  showTransliteration: boolean;
+  translationId: QuranTranslationOptionId;
+  arabicFontSize: number;
+  translationFontSize: number;
+  lineHeightScale: number;
+  playbackSpeed: number;
+  repeatMode: QuranRepeatMode;
+  volume: number;
+  lastReadSurah: number;
+  lastReadAyah: number;
+  updatedAt: string;
+}
+
+export interface QuranCacheEntry {
+  cacheKey: string;
+  kind: 'chapter-verses' | 'chapter-audio' | 'tafsir';
+  payload: string;
+  updatedAt: string;
+}
+
+export interface QuranListeningLog {
+  id: string;
+  dateKey: string;
+  surahNumber: number;
+  ayahKey: string;
+  durationSeconds: number;
+  reciterName: string;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -288,6 +382,8 @@ export type XpSourceType =
   | 'adhkar-collection'
   | 'custom-dhikr'
   | 'quran-reading'
+  | 'quran-ayah'
+  | 'quran-milestone'
   | 'menstrual-checkin';
 
 export interface XpTransaction {
@@ -323,6 +419,12 @@ export interface BackupPayload {
     customDhikrLogs?: CustomDhikrLog[];
     quranSessions?: QuranSession[];
     xpTransactions?: XpTransaction[];
+    // v4 Interactive Quran user progress (cached Quran content & downloaded audio are intentionally excluded!)
+    quranProgress?: QuranAyahProgress[];
+    quranBookmarks?: QuranBookmark[];
+    quranFavoriteSurahs?: QuranFavoriteSurah[];
+    quranSettings?: QuranReaderSettings | null;
+    quranListeningLogs?: QuranListeningLog[];
   };
 }
 

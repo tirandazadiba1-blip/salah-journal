@@ -340,6 +340,99 @@ export const StickerArtwork: React.FC<StickerArtworkProps> = ({
             <path d="M48 32L52 43L63 47L52 51L48 62L44 51L33 47L44 43L48 32Z" fill="#FFFDF5" stroke="#AD7E28" strokeWidth="1.6" strokeLinejoin="round" />
           </>
         );
+      case 'quran-first-ayah':
+        // Cozy bookmark ribbon & glowing Arabic star
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#F3F7F0" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M34 25H62V70L48 60L34 70V25Z" fill="#A5C49E" stroke="#4D734B" strokeWidth="2.2" strokeLinejoin="round" />
+            <circle cx="48" cy="42" r="7" fill="#FFF9E3" stroke="#4D734B" strokeWidth="1.8" />
+          </>
+        );
+      case 'quran-first-surah':
+        // Floral medallion chapter seal
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FDF4F7" stroke="#FFFFFF" strokeWidth="5" />
+            <polygon points="48,22 55,33 68,35 60,46 64,59 52,58 48,70 44,58 32,59 36,46 28,35 41,33" fill="#F2B8C9" stroke="#A6556E" strokeWidth="2" strokeLinejoin="round" />
+            <circle cx="48" cy="46" r="9" fill="#FFFDF9" stroke="#A6556E" strokeWidth="1.8" />
+          </>
+        );
+      case 'quran-first-juz':
+        // Layered geometric 8-point Rub el Hizb star
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#EEF4FA" stroke="#FFFFFF" strokeWidth="5" />
+            <rect x="33" y="33" width="30" height="30" rx="3" fill="#A8C4E3" stroke="#4A6F99" strokeWidth="2" />
+            <rect x="33" y="33" width="30" height="30" rx="3" fill="#C9DDF3" stroke="#4A6F99" strokeWidth="2" transform="rotate(45 48 48)" />
+            <circle cx="48" cy="48" r="6" fill="#F8DC88" stroke="#9C7329" strokeWidth="1.6" />
+          </>
+        );
+      case 'quran-10-day':
+        // Warm teacup beside open verses
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FAF4EC" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M31 44H59V56C59 63 53 68 45 68C37 68 31 63 31 56V44Z" fill="#DFB895" stroke="#7A523B" strokeWidth="2.2" />
+            <path d="M59 47H64C67 47 68 50 68 53C68 56 66 58 63 58H59" stroke="#7A523B" strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M39 36C39 32 42 32 42 28M48 36C48 32 51 32 51 28" stroke="#A67E5E" strokeWidth="2" strokeLinecap="round" />
+          </>
+        );
+      case 'quran-100-ayahs':
+        // Botanical olive branch around crescent
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#F1F6EE" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M54 27C43 29 36 39 39 50C42 60 52 65 62 61C53 60 47 53 47 44C47 36 50 30 54 27Z" fill="#F7D87C" stroke="#A47B2B" strokeWidth="2" />
+            <path d="M29 61C34 55 41 53 48 56" stroke="#537A50" strokeWidth="2.2" strokeLinecap="round" />
+            <ellipse cx="35" cy="54" rx="5" ry="3" fill="#92BD8A" stroke="#537A50" strokeWidth="1.5" transform="rotate(-25 35 54)" />
+          </>
+        );
+      case 'quran-1000-ayahs':
+        // Lantern illuminating open pages
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FBF5E8" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M26 53C35 49 42 51 48 55C54 51 61 49 70 53V69C61 65 54 67 48 71C42 67 35 65 26 69V53Z" fill="#FFFDF8" stroke="#8C6239" strokeWidth="2" />
+            <rect x="41" y="25" width="14" height="20" rx="4" fill="#FCE59B" stroke="#9C6F27" strokeWidth="2" />
+            <circle cx="48" cy="35" r="3.5" fill="#E89E3C" />
+          </>
+        );
+      case 'quran-streak-7':
+        // Seven-petal sun-flower wreath
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FFF8EC" stroke="#FFFFFF" strokeWidth="5" />
+            <g transform="translate(48 48)">
+              {[0, 51, 102, 154, 205, 257, 308].map((deg) => (
+                <ellipse key={deg} cx="0" cy="-16" rx="6" ry="10" fill="#F5C96B" stroke="#A67628" strokeWidth="1.8" transform={`rotate(${deg})`} />
+              ))}
+              <circle cx="0" cy="0" r="9" fill="#8C613D" stroke="#5E3E24" strokeWidth="2" />
+            </g>
+          </>
+        );
+      case 'quran-streak-30':
+        // Full lunar phase halo over Mushaf
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#EEF3FA" stroke="#FFFFFF" strokeWidth="5" />
+            <circle cx="48" cy="36" r="11" fill="#F8DE88" stroke="#A67E2B" strokeWidth="2" />
+            <circle cx="29" cy="38" r="4" fill="#C4D7EC" />
+            <circle cx="67" cy="38" r="4" fill="#C4D7EC" />
+            <path d="M29 53C37 50 43 52 48 56C53 52 59 50 67 53V68C59 65 53 67 48 70C43 67 37 65 29 68V53Z" fill="#FFFFFF" stroke="#53769E" strokeWidth="2" />
+          </>
+        );
+      case 'quran-complete':
+        // Grand golden Khatm crown & illuminated Mushaf
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FCF5E3" stroke="#FFFFFF" strokeWidth="5" />
+            <rect x="29" y="34" width="38" height="36" rx="5" fill="#E8BE61" stroke="#8C5F1E" strokeWidth="2.2" />
+            <rect x="35" y="40" width="26" height="24" rx="3" fill="#FFFDF4" stroke="#8C5F1E" strokeWidth="1.6" />
+            <path d="M36 31L42 22L48 28L54 22L60 31H36Z" fill="#F5CB67" stroke="#8C5F1E" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d="M48 45L50 50L55 52L50 54L48 59L46 54L41 52L46 50L48 45Z" fill="#D49532" />
+          </>
+        );
     }
   };
 

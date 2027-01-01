@@ -1,4 +1,9 @@
-import { APP_VERSION, CURRENT_SCHEMA_VERSION, db } from '../db/database';
+import {
+  APP_VERSION,
+  CURRENT_SCHEMA_VERSION,
+  createDefaultQuranSettings,
+  db,
+} from '../db/database';
 import type { BackupPayload } from '../domain/types';
 import { computeQazaSummary } from './monthSlots';
 
@@ -39,6 +44,11 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     customDhikrLogs,
     quranSessions,
     xpTransactions,
+    quranProgress,
+    quranBookmarks,
+    quranFavoriteSurahs,
+    quranSettings,
+    quranListeningLogs,
   ] = await Promise.all([
     db.profile.get('primary'),
     db.prayerMonths.toArray(),
@@ -55,6 +65,12 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     db.customDhikrLogs.toArray(),
     db.quranSessions.toArray(),
     db.xpTransactions.toArray(),
+    // NOTE: db.quranCache and downloaded Cache API audio are intentionally EXCLUDED from backups/sync!
+    db.quranProgress.toArray(),
+    db.quranBookmarks.toArray(),
+    db.quranFavoriteSurahs.toArray(),
+    db.quranSettings.get('primary'),
+    db.quranListeningLogs.toArray(),
   ]);
 
   const nowIso = new Date().toISOString();
@@ -88,6 +104,11 @@ export async function createBackupPayload(): Promise<BackupPayload> {
       customDhikrLogs,
       quranSessions,
       xpTransactions,
+      quranProgress,
+      quranBookmarks,
+      quranFavoriteSurahs,
+      quranSettings: quranSettings ?? null,
+      quranListeningLogs,
     },
   };
 }
@@ -173,6 +194,11 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
       customDhikrLogs: Array.isArray(data.customDhikrLogs) ? data.customDhikrLogs : [],
       quranSessions: Array.isArray(data.quranSessions) ? data.quranSessions : [],
       xpTransactions: Array.isArray(data.xpTransactions) ? data.xpTransactions : [],
+      quranProgress: Array.isArray(data.quranProgress) ? data.quranProgress : [],
+      quranBookmarks: Array.isArray(data.quranBookmarks) ? data.quranBookmarks : [],
+      quranFavoriteSurahs: Array.isArray(data.quranFavoriteSurahs) ? data.quranFavoriteSurahs : [],
+      quranSettings: data.quranSettings ?? null,
+      quranListeningLogs: Array.isArray(data.quranListeningLogs) ? data.quranListeningLogs : [],
     },
   };
 
@@ -227,6 +253,11 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
       db.customDhikrLogs,
       db.quranSessions,
       db.xpTransactions,
+      db.quranProgress,
+      db.quranBookmarks,
+      db.quranFavoriteSurahs,
+      db.quranSettings,
+      db.quranListeningLogs,
     ],
     async () => {
       await Promise.all([
@@ -245,6 +276,11 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         db.customDhikrLogs.clear(),
         db.quranSessions.clear(),
         db.xpTransactions.clear(),
+        db.quranProgress.clear(),
+        db.quranBookmarks.clear(),
+        db.quranFavoriteSurahs.clear(),
+        db.quranSettings.clear(),
+        db.quranListeningLogs.clear(),
       ]);
 
       if (payload.data.profile) {
@@ -293,6 +329,21 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         await db.quranSessions.bulkPut(payload.data.quranSessions);
       if (payload.data.xpTransactions && payload.data.xpTransactions.length > 0)
         await db.xpTransactions.bulkPut(payload.data.xpTransactions);
+      if (payload.data.quranProgress && payload.data.quranProgress.length > 0)
+        await db.quranProgress.bulkPut(payload.data.quranProgress);
+      if (payload.data.quranBookmarks && payload.data.quranBookmarks.length > 0)
+        await db.quranBookmarks.bulkPut(payload.data.quranBookmarks);
+      if (payload.data.quranFavoriteSurahs && payload.data.quranFavoriteSurahs.length > 0)
+        await db.quranFavoriteSurahs.bulkPut(payload.data.quranFavoriteSurahs);
+      if (payload.data.quranSettings) {
+        await db.quranSettings.put({
+          ...createDefaultQuranSettings(),
+          ...payload.data.quranSettings,
+          id: 'primary',
+        });
+      }
+      if (payload.data.quranListeningLogs && payload.data.quranListeningLogs.length > 0)
+        await db.quranListeningLogs.bulkPut(payload.data.quranListeningLogs);
     }
   );
 }

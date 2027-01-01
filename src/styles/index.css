@@ -9,6 +9,7 @@
 @import "@fontsource/quicksand/500.css";
 @import "@fontsource/quicksand/600.css";
 @import "@fontsource/quicksand/700.css";
+@import "@fontsource/amiri-quran/400.css";
 
 /* =========================================================
    Salah Journal — Aesthetic Digital Planner Design System
@@ -359,10 +360,84 @@
 
 /* Comfortable RTL Arabic typography */
 .font-arabic {
-  font-family: 'Traditional Arabic', 'Geeza Pro', 'Amiri', 'Scheherazade New', 'Noto Naskh Arabic', serif;
-  line-height: 2.15;
+  font-family: 'Amiri Quran', 'Traditional Arabic', 'Geeza Pro', 'Amiri', 'Scheherazade New', 'Noto Naskh Arabic', serif;
+  line-height: 2.25;
   direction: rtl;
   unicode-bidi: isolate;
+}
+
+/* Dedicated Quranic Uthmani script rendering preserving all diacritics & pause marks */
+.font-quran {
+  font-family: 'Amiri Quran', 'KFGQPC Uthmanic Script HAFS', 'Scheherazade New', 'Traditional Arabic', serif;
+  direction: rtl;
+  unicode-bidi: isolate;
+  font-feature-settings: "liga" 1, "calt" 1, "mark" 1, "mkmk" 1;
+  text-rendering: optimizeLegibility;
+}
+
+/* Tajweed verified visual annotations (accessible: color + distinct underline style so it never relies solely on color) */
+.tajweed-ghunnah {
+  color: #b45309;
+  text-decoration: underline wavy rgba(180, 83, 9, 0.55);
+  text-underline-offset: 6px;
+}
+.tajweed-ikhfa {
+  color: #0e7490;
+  text-decoration: underline dashed rgba(14, 116, 144, 0.65);
+  text-underline-offset: 6px;
+}
+.tajweed-idgham {
+  color: #15803d;
+  text-decoration: underline dotted rgba(21, 128, 61, 0.7);
+  text-underline-offset: 6px;
+}
+.tajweed-iqlab {
+  color: #7e22ce;
+  text-decoration: underline double rgba(126, 34, 206, 0.55);
+  text-underline-offset: 6px;
+}
+.tajweed-qalqalah {
+  color: #1d4ed8;
+  border-bottom: 2px solid rgba(29, 78, 216, 0.55);
+}
+.tajweed-madd {
+  color: #be123c;
+  text-decoration: overline solid rgba(190, 18, 60, 0.55);
+}
+.tajweed-silent {
+  opacity: 0.52;
+}
+
+/* Dark reading surface adjustments for Tajweed contrast */
+.quran-reader-dark .tajweed-ghunnah { color: #fbbf24; text-decoration-color: rgba(251, 191, 36, 0.65); }
+.quran-reader-dark .tajweed-ikhfa { color: #38bdf8; text-decoration-color: rgba(56, 189, 248, 0.7); }
+.quran-reader-dark .tajweed-idgham { color: #4ade80; text-decoration-color: rgba(74, 222, 128, 0.7); }
+.quran-reader-dark .tajweed-iqlab { color: #c084fc; text-decoration-color: rgba(192, 132, 252, 0.65); }
+.quran-reader-dark .tajweed-qalqalah { color: #60a5fa; border-bottom-color: rgba(96, 165, 250, 0.65); }
+.quran-reader-dark .tajweed-madd { color: #fb7185; text-decoration-color: rgba(251, 113, 133, 0.65); }
+
+/* Active recited word highlight — translucent pill + ring that never obscures Tajweed coloring */
+.quran-word-token {
+  display: inline-block;
+  padding: 0.08em 0.2em;
+  margin: 0.06em 0.08em;
+  border-radius: 0.45rem;
+  transition: background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.quran-word-token:hover {
+  background-color: rgba(120, 140, 120, 0.12);
+}
+.quran-word-active {
+  background-color: rgba(217, 168, 78, 0.22);
+  box-shadow: 0 0 0 2px var(--accent-primary);
+}
+.quran-reader-dark .quran-word-active {
+  background-color: rgba(251, 191, 36, 0.22);
+  box-shadow: 0 0 0 2px #fbbf24;
 }
 
 /* Accessible Qaza Calendar Dots (distinct shapes/borders beyond color alone) */

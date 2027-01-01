@@ -15,6 +15,7 @@
     "lint": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@fontsource/amiri-quran": "^6.0.1",
     "@fontsource/cormorant-garamond": "^5.2.5",
     "@fontsource/plus-jakarta-sans": "^5.2.5",
     "@fontsource/quicksand": "^5.2.5",

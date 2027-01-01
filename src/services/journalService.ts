@@ -69,6 +69,12 @@ const ALL_TABLES = () => [
   db.customDhikrLogs,
   db.quranSessions,
   db.xpTransactions,
+  db.quranProgress,
+  db.quranBookmarks,
+  db.quranFavoriteSurahs,
+  db.quranSettings,
+  db.quranCache,
+  db.quranListeningLogs,
 ];
 
 async function syncSnapshotAndAchievements(
@@ -983,6 +989,12 @@ export async function resetAllApplicationData(): Promise<void> {
       db.customDhikrLogs.clear(),
       db.quranSessions.clear(),
       db.xpTransactions.clear(),
+      db.quranProgress.clear(),
+      db.quranBookmarks.clear(),
+      db.quranFavoriteSurahs.clear(),
+      db.quranSettings.clear(),
+      db.quranCache.clear(),
+      db.quranListeningLogs.clear(),
     ]);
   });
 }

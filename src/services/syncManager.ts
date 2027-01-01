@@ -155,7 +155,7 @@ export async function recordSyncDeletion(
   id: string
 ): Promise<void> {
   const meta = await getSyncMetadataState();
-  const nextSet = Array.from(new Set([...meta.deletedIds[bucket], id]));
+  const nextSet = Array.from(new Set([...(meta.deletedIds[bucket] ?? []), id]));
   await saveSyncMetadataState({
     deletedIds: { ...meta.deletedIds, [bucket]: nextSet },
     pendingDirty: true,

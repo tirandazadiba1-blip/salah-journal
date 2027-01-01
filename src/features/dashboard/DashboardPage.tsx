@@ -92,6 +92,8 @@ export const DashboardPage: React.FC = () => {
     adhkarLogs,
     customDhikrLogs,
     quranSessions,
+    quranSettings,
+    quranStats,
     xpTransactions,
     totalXp,
     todayXp,
@@ -1042,9 +1044,9 @@ export const DashboardPage: React.FC = () => {
               },
               {
                 label: 'Quran',
-                done: quranMinutesToday,
-                target: profile?.dailyQuranGoalMinutes ?? 15,
-                unit: 'min',
+                done: quranStats.ayahsReadToday,
+                target: quranSettings.dailyAyahGoal,
+                unit: `Ayahs · ${quranMinutesToday}m · ${quranStats.currentStreak}d streak · ${quranStats.completionPercent}%`,
                 to: '/quran',
               },
             ].map((g) => {

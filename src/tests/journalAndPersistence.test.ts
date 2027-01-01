@@ -236,18 +236,20 @@ describe('Journal Service, IndexedDB Persistence, Achievements & Backup', () => 
     });
     v1.close();
 
-    // Open with v3 SalahJournalDatabase -> triggers v1->v2->v3 upgrades cleanly!
-    const v3 = new SalahJournalDatabase(migName);
-    await v3.open();
-    const migrated = await v3.profile.get('primary');
+    // Open with v4 SalahJournalDatabase -> triggers v1->v2->v3->v4 upgrades cleanly!
+    const v4 = new SalahJournalDatabase(migName);
+    await v4.open();
+    const migrated = await v4.profile.get('primary');
     expect(migrated?.name).toBe('Nadia');
     expect(migrated?.reducedMotion).toBe(false);
     expect(migrated?.highContrast).toBe(false);
     expect(migrated?.backupReminderDays).toBe(14);
     expect(migrated?.dailyQuranGoalMinutes).toBe(15);
-    const meta = await v3.appMetadata.get('schemaVersion');
-    expect(meta?.value).toBe('3');
+    const qSettings = await v4.quranSettings.get('primary');
+    expect(qSettings?.dailyAyahGoal).toBe(10);
+    const meta = await v4.appMetadata.get('schemaVersion');
+    expect(meta?.value).toBe('4');
 
-    await v3.delete();
+    await v4.delete();
   });
 });

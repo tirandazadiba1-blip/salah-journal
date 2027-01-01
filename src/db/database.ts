@@ -12,13 +12,42 @@ import type {
   HistoricalAdjustment,
   PrayerMonthRecord,
   QazaTransaction,
+  QuranAyahProgress,
+  QuranBookmark,
+  QuranCacheEntry,
+  QuranFavoriteSurah,
+  QuranListeningLog,
+  QuranReaderSettings,
   QuranSession,
   UserProfile,
   XpTransaction,
 } from '../domain/types';
 
-export const CURRENT_SCHEMA_VERSION = 3;
-export const APP_VERSION = '2.0.0';
+export const CURRENT_SCHEMA_VERSION = 4;
+export const APP_VERSION = '2.1.0';
+
+export function createDefaultQuranSettings(nowIso = new Date().toISOString()): QuranReaderSettings {
+  return {
+    id: 'primary',
+    dailyAyahGoal: 10,
+    readingMode: 'ayah',
+    readerSurface: 'theme',
+    distractionFree: false,
+    tajweedEnabled: false,
+    showTranslation: true,
+    showTransliteration: true,
+    translationId: 20,
+    arabicFontSize: 30,
+    translationFontSize: 15,
+    lineHeightScale: 2.25,
+    playbackSpeed: 1,
+    repeatMode: 'none',
+    volume: 1,
+    lastReadSurah: 1,
+    lastReadAyah: 1,
+    updatedAt: nowIso,
+  };
+}
 
 export class SalahJournalDatabase extends Dexie {
   profile!: EntityTable<UserProfile, 'id'>;
@@ -37,6 +66,13 @@ export class SalahJournalDatabase extends Dexie {
   customDhikrLogs!: EntityTable<CustomDhikrLog, 'id'>;
   quranSessions!: EntityTable<QuranSession, 'id'>;
   xpTransactions!: EntityTable<XpTransaction, 'id'>;
+  // v4 tables: Interactive Quran Reader progress, bookmarks, settings, offline content cache & listening log
+  quranProgress!: EntityTable<QuranAyahProgress, 'ayahKey'>;
+  quranBookmarks!: EntityTable<QuranBookmark, 'id'>;
+  quranFavoriteSurahs!: EntityTable<QuranFavoriteSurah, 'surahNumber'>;
+  quranSettings!: EntityTable<QuranReaderSettings, 'id'>;
+  quranCache!: EntityTable<QuranCacheEntry, 'cacheKey'>;
+  quranListeningLogs!: EntityTable<QuranListeningLog, 'id'>;
 
   constructor(name = 'SalahJournalDB') {
     super(name);
@@ -116,6 +152,45 @@ export class SalahJournalDatabase extends Dexie {
           }
         });
 
+        const meta = tx.table<AppMetadata>('appMetadata');
+        await meta.put({
+          key: 'schemaVersion',
+          value: '3',
+        });
+      });
+
+    // Version 4: Add Interactive Quran Reader tables (progress, bookmarks, favorite Surahs, settings, local cache, listening logs)
+    // Preserves 100% of existing v1/v2/v3 user data safely!
+    this.version(4)
+      .stores({
+        profile: 'id',
+        prayerMonths: 'monthKey, year',
+        qazaTransactions: 'id, createdAt, dateKey, revertedAt',
+        exemptions: 'id, category, mode, startDate, isActive',
+        historicalAdjustments: 'id, createdAt, kind',
+        goalSettings: 'id',
+        earnedAchievements: 'id, unlockedAt',
+        balanceSnapshots: 'dateKey',
+        appMetadata: 'key',
+        adhkarLogs: 'id, dateKey, adhkarId, category',
+        adhkarFavorites: 'adhkarId',
+        customDhikr: 'id, createdAt',
+        customDhikrLogs: 'id, dateKey, dhikrId',
+        quranSessions: 'id, dateKey, status, createdAt',
+        xpTransactions: 'id, &sourceKey, dateKey, sourceType, createdAt',
+        quranProgress: 'ayahKey, surahNumber, juzNumber, lastReadDateKey, lastReadAt',
+        quranBookmarks: 'id, ayahKey, surahNumber, folder, createdAt',
+        quranFavoriteSurahs: 'surahNumber',
+        quranSettings: 'id',
+        quranCache: 'cacheKey, kind, updatedAt',
+        quranListeningLogs: 'id, dateKey, surahNumber, createdAt',
+      })
+      .upgrade(async (tx) => {
+        const qSettings = tx.table<QuranReaderSettings>('quranSettings');
+        const existing = await qSettings.get('primary');
+        if (!existing) {
+          await qSettings.put(createDefaultQuranSettings());
+        }
         const meta = tx.table<AppMetadata>('appMetadata');
         await meta.put({
           key: 'schemaVersion',

@@ -74,6 +74,7 @@ export async function evaluateAndPersistAllAchievements(
     adhkarLogs,
     customDhikrLogs,
     quranSessions,
+    quranProgress,
     xpTransactions,
   ] = await Promise.all([
     db.profile.get('primary'),
@@ -84,6 +85,7 @@ export async function evaluateAndPersistAllAchievements(
     db.adhkarLogs.toArray(),
     db.customDhikrLogs.toArray(),
     db.quranSessions.toArray(),
+    db.quranProgress.toArray(),
     db.xpTransactions.toArray(),
   ]);
 
@@ -101,6 +103,7 @@ export async function evaluateAndPersistAllAchievements(
     adhkarLogs,
     customDhikrLogs,
     quranSessions,
+    quranProgress,
     xpTransactions,
   });
 
@@ -160,6 +163,7 @@ export async function updateAdhkarCount(
       db.earnedAchievements,
       db.customDhikrLogs,
       db.quranSessions,
+      db.quranProgress,
     ],
     async () => {
       const existing = await db.adhkarLogs.get(logId);
@@ -340,6 +344,7 @@ export async function updateCustomDhikrCount(
       db.earnedAchievements,
       db.adhkarLogs,
       db.quranSessions,
+      db.quranProgress,
     ],
     async () => {
       const existing = await db.customDhikrLogs.get(logId);
@@ -496,6 +501,7 @@ export async function finishQuranSession(
       db.earnedAchievements,
       db.adhkarLogs,
       db.customDhikrLogs,
+      db.quranProgress,
     ],
     async () => {
       const existing = await db.quranSessions.get(sessionId);
@@ -558,6 +564,7 @@ export async function updateQuranSessionDetails(
       db.earnedAchievements,
       db.adhkarLogs,
       db.customDhikrLogs,
+      db.quranProgress,
     ],
     async () => {
       const existing = await db.quranSessions.get(sessionId);

@@ -1,4 +1,5 @@
 import { getAdhkarByCategory } from '../data/verifiedAdhkar';
+import { TOTAL_QURAN_AYAHS } from '../data/quranMetadata';
 import {
   PRAYER_TYPES,
   type AchievementId,
@@ -9,12 +10,14 @@ import {
   type PrayerMonthRecord,
   type QazaSummary,
   type QazaTransaction,
+  type QuranAyahProgress,
   type QuranSession,
   type XpTransaction,
 } from '../domain/types';
 import { formatDateKey, shiftDateKey } from '../utils/dates';
 import { evaluateActiveGoal } from './goalEngine';
 import { getDaySlotCodes } from './monthSlots';
+import { computeQuranProgressStats } from './quranMetrics';
 
 export interface AchievementDefinition {
   id: AchievementId;
@@ -229,6 +232,79 @@ export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
     targetValue: 2500,
     category: 'xp',
   },
+  // Interactive Quran Reader Stickers
+  {
+    id: 'quran-first-ayah',
+    title: 'First Ayah',
+    description: 'Confirmed reading your very first Ayah in the Quran Reader.',
+    requirementLabel: 'Mark 1 Ayah as read',
+    targetValue: 1,
+    category: 'quran',
+  },
+  {
+    id: 'quran-first-surah',
+    title: 'First Surah',
+    description: 'Completed every Ayah of a full Surah.',
+    requirementLabel: 'Complete 1 full Surah',
+    targetValue: 1,
+    category: 'quran',
+  },
+  {
+    id: 'quran-first-juz',
+    title: 'First Juz',
+    description: 'Completed an entire Juz of the Noble Quran.',
+    requirementLabel: 'Complete 1 full Juz',
+    targetValue: 1,
+    category: 'quran',
+  },
+  {
+    id: 'quran-10-day',
+    title: 'Ten Verses a Day',
+    description: 'Read at least 10 confirmed Ayahs in a single day.',
+    requirementLabel: 'Read 10 Ayahs in one day',
+    targetValue: 10,
+    category: 'quran',
+  },
+  {
+    id: 'quran-100-ayahs',
+    title: 'Hundred Verses',
+    description: 'Confirmed 100 unique Ayahs in your Quran journey.',
+    requirementLabel: 'Read 100 unique Ayahs',
+    targetValue: 100,
+    category: 'quran',
+  },
+  {
+    id: 'quran-1000-ayahs',
+    title: 'Thousand Verses',
+    description: 'Confirmed 1,000 unique Ayahs with steady devotion.',
+    requirementLabel: 'Read 1,000 unique Ayahs',
+    targetValue: 1000,
+    category: 'quran',
+  },
+  {
+    id: 'quran-streak-7',
+    title: 'Seven-Day Recitation',
+    description: 'Read from the Quran for seven consecutive calendar days.',
+    requirementLabel: 'Maintain a 7-day Quran reading streak',
+    targetValue: 7,
+    category: 'quran',
+  },
+  {
+    id: 'quran-streak-30',
+    title: 'Moon of Recitation',
+    description: 'Read from the Quran for thirty consecutive calendar days.',
+    requirementLabel: 'Maintain a 30-day Quran reading streak',
+    targetValue: 30,
+    category: 'quran',
+  },
+  {
+    id: 'quran-complete',
+    title: 'Khatm Journey',
+    description: 'Completed every single Ayah across all 114 Surahs of the Quran.',
+    requirementLabel: 'Complete all 6,236 Ayahs of the Quran',
+    targetValue: TOTAL_QURAN_AYAHS,
+    category: 'quran',
+  },
 ];
 
 export interface AchievementProgressItem {
@@ -251,6 +327,7 @@ export interface AchievementEvalContext {
   adhkarLogs?: AdhkarDailyLog[];
   customDhikrLogs?: CustomDhikrLog[];
   quranSessions?: QuranSession[];
+  quranProgress?: QuranAyahProgress[];
   xpTransactions?: XpTransaction[];
 }
 
@@ -386,6 +463,11 @@ export function evaluateAchievements(ctx: AchievementEvalContext): {
   const totalQuranMinutes = Math.floor(
     quranSessions.reduce((acc, s) => acc + s.durationSeconds, 0) / 60
   );
+  const quranStats = computeQuranProgressStats(
+    ctx.quranProgress ?? [],
+    quranSessions,
+    ctx.todayDateKey
+  );
 
   const totalXp = Math.max(
     0,
@@ -471,6 +553,42 @@ export function evaluateAchievements(ctx: AchievementEvalContext): {
       case 'xp-2500':
         currentValue = totalXp;
         conditionMet = totalXp >= def.targetValue;
+        break;
+      case 'quran-first-ayah':
+        currentValue = Math.min(1, quranStats.uniqueAyahsRead);
+        conditionMet = quranStats.uniqueAyahsRead >= 1;
+        break;
+      case 'quran-first-surah':
+        currentValue = Math.min(1, quranStats.completedSurahs.length);
+        conditionMet = quranStats.completedSurahs.length >= 1;
+        break;
+      case 'quran-first-juz':
+        currentValue = Math.min(1, quranStats.completedJuzs.length);
+        conditionMet = quranStats.completedJuzs.length >= 1;
+        break;
+      case 'quran-10-day':
+        currentValue = quranStats.maxAyahsInOneDay;
+        conditionMet = quranStats.maxAyahsInOneDay >= 10;
+        break;
+      case 'quran-100-ayahs':
+        currentValue = quranStats.uniqueAyahsRead;
+        conditionMet = quranStats.uniqueAyahsRead >= 100;
+        break;
+      case 'quran-1000-ayahs':
+        currentValue = quranStats.uniqueAyahsRead;
+        conditionMet = quranStats.uniqueAyahsRead >= 1000;
+        break;
+      case 'quran-streak-7':
+        currentValue = quranStats.longestStreak;
+        conditionMet = quranStats.longestStreak >= 7;
+        break;
+      case 'quran-streak-30':
+        currentValue = quranStats.longestStreak;
+        conditionMet = quranStats.longestStreak >= 30;
+        break;
+      case 'quran-complete':
+        currentValue = quranStats.uniqueAyahsRead;
+        conditionMet = quranStats.uniqueAyahsRead >= TOTAL_QURAN_AYAHS;
         break;
     }
 

@@ -12,6 +12,12 @@ export const XP_RULES = {
   adhkarCollectionBonus: 20,
   customDhikrRepetition: 1,
   quranPerCompletedMinute: 2,
+  quranAyahRead: 2,
+  quranDailyGoalBonus: 15,
+  quranSurahCompleted: 30,
+  quranJuzCompleted: 75,
+  quranStreakBonus7: 40,
+  quranStreakBonus30: 120,
   menstrualCheckInDaily: 5,
 } as const;
 
@@ -21,7 +27,9 @@ export const XP_SOURCE_LABELS: Record<XpSourceType, string> = {
   'adhkar-rep': 'Daily Adhkar',
   'adhkar-collection': 'Adhkar Collections',
   'custom-dhikr': 'Custom Dhikr',
-  'quran-reading': 'Quran Reading',
+  'quran-reading': 'Quran Reading Time',
+  'quran-ayah': 'Quran Ayahs Read',
+  'quran-milestone': 'Quran Milestones',
   'menstrual-checkin': 'Self-Care Check-in',
 };
 

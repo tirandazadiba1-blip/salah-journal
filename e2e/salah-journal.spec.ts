@@ -114,18 +114,68 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.locator('a[href="#/qaza"]:visible').first().click();
     await expect(page.getByRole('heading', { name: /Qaza Journal/i })).toBeVisible();
     await page.getByRole('button', { name: /Collapse All/i }).click();
+    const expandedButtons = page.locator('button[aria-expanded="true"]');
+    await expect(expandedButtons).toHaveCount(0);
+    await page.waitForTimeout(250);
     // Refresh page and verify collapsed year STAYS collapsed!
     await page.reload();
     await expect(page.getByRole('heading', { name: /Qaza Journal/i })).toBeVisible();
-    const expandedButtons = page.locator('button[aria-expanded="true"]');
     await expect(expandedButtons).toHaveCount(0);
 
-    // 8. Verify Quran Reading Timer preserves active session across page refresh!
+    // 8. Verify Interactive Quran Reader: Dashboard, Reader (Ayah/Continuous, Tajweed, Tafsir, Pronunciation, Mark Read, Bookmark), Library (114 Surahs & 30 Juz), and Timer persistence!
     await page.locator('a[href="#/quran"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Quran Reading/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Interactive Quran Reader/i })).toBeVisible();
+    await expect(page.getByText(/Daily Ayah Reading Goal/i)).toBeVisible();
+
+    // Open Reader from Continue Reading
+    await page.getByRole('button', { name: /Continue Reading/i }).click();
+    await expect(page.getByRole('heading', { name: /Al-Fatihah/i })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('button', { name: /Mark as Read/i })).toBeVisible({ timeout: 15000 });
+
+    // Toggle Tajweed Learning Mode & verify Legend
+    await page.getByRole('button', { name: /Tajweed/i }).click();
+    await expect(page.getByText(/Tajweed Learning Mode Active/i)).toBeVisible();
+
+    // Open Word Pronunciation Modal via accessible Pronounce button
+    await page.getByRole('button', { name: /Word pronunciation for Ayah 1:1/i }).click();
+    await expect(page.getByRole('dialog', { name: /Word pronunciation/i })).toBeVisible();
+    await expect(page.getByText(/Authentic Human Recitation/i)).toBeVisible();
+    await page.getByRole('button', { name: /Close pronunciation panel/i }).click();
+
+    // Open Tafsir Ibn Kathir Panel
+    await page.getByRole('button', { name: /Open Tafsir Ibn Kathir for Ayah 1:1/i }).click();
+    await expect(page.getByRole('dialog', { name: /Tafsir Ibn Kathir/i })).toBeVisible();
+    await expect(page.getByText(/Darussalam English Abridged Edition/i)).toBeVisible();
+    await page.getByRole('button', { name: /Close Tafsir/i }).click();
+
+    // Mark Ayah 1:1 as Read (explicit confirmation) & verify First Ayah sticker / badge
+    await page.getByRole('button', { name: /Mark as Read/i }).click();
+    await dismissStickerIfOpen();
+    await expect(page.getByRole('button', { name: /Read Today \(Undo\)/i })).toBeVisible();
+
+    // Switch to Continuous Reading mode & verify all 7 Ayahs of Al-Fatihah appear
+    await page.getByRole('button', { name: /^Continuous$/i }).click();
+    await expect(page.getByText('1:7').first()).toBeVisible();
+
+    // Bookmark Ayah 1:1 with a personal note
+    await page.getByRole('button', { name: /Bookmark or add note for Ayah 1:1/i }).click();
+    await page.getByPlaceholder(/Write a personal reminder/i).fill('Opening gratitude reflection');
+    await page.getByRole('button', { name: /Save Bookmark/i }).click();
+
+    // Verify Library shows 114 Surahs, 30 Juz, and our saved Bookmark
+    await page.getByRole('button', { name: /^Library$/i }).click();
+    await expect(page.getByRole('tab', { name: /All 114 Surahs/i })).toBeVisible();
+    await page.getByRole('tab', { name: /30 Juz/i }).click();
+    await expect(page.getByText(/Juz 30/i)).toBeVisible();
+    await page.getByRole('tab', { name: /Bookmarks/i }).click();
+    await expect(page.getByText(/Opening gratitude reflection/i)).toBeVisible();
+
+    // Verify Quran Reading Timer preserves active session across page refresh!
+    await page.getByRole('button', { name: /Timer & Log/i }).click();
     await page.getByRole('button', { name: /Start Reading Session/i }).click();
     await expect(page.getByText(/Reading Session Active/i)).toBeVisible();
     await page.reload();
+    await page.getByRole('button', { name: /Timer & Log/i }).click();
     await expect(page.getByText(/Reading Session Active/i)).toBeVisible();
     await page.getByRole('button', { name: /Finish Session/i }).click();
     await dismissStickerIfOpen();
@@ -169,13 +219,22 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Samira/i })).toBeVisible();
     await page.waitForTimeout(1200);
 
-    // Go offline and verify Adhkar, Salah, and Qaza still work locally!
+    // Cache Surah Al-Fatihah while online (wait for real Ayah card to finish loading & caching!)
+    await page.locator('a[href="#/quran"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /Interactive Quran Reader/i })).toBeVisible();
+    await page.getByRole('button', { name: /Continue Reading/i }).click();
+    await expect(page.getByRole('button', { name: /Mark as Read/i })).toBeVisible({ timeout: 15000 });
+
+    // Go offline and verify Adhkar, Salah, and cached Quran still work locally!
     await context.setOffline(true);
     await expect(page.getByText(/Offline mode active/i)).toBeVisible();
     await page.locator('a[href="#/adhkar"]:visible').first().click();
     await expect(page.getByRole('heading', { name: /Adhkar & Dhikr/i })).toBeVisible();
     await page.locator('a[href="#/quran"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Quran Reading/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Interactive Quran Reader/i })).toBeVisible();
+    await page.getByRole('button', { name: /Continue Reading/i }).click();
+    await expect(page.getByRole('button', { name: /Mark as Read/i })).toBeVisible();
+    await expect(page.getByText(/Loaded from local offline cache/i)).toBeVisible();
     await context.setOffline(false);
   });
 });

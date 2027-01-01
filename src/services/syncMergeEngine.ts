@@ -10,6 +10,10 @@ import type {
   HistoricalAdjustment,
   PrayerMonthRecord,
   QazaTransaction,
+  QuranAyahProgress,
+  QuranBookmark,
+  QuranFavoriteSurah,
+  QuranListeningLog,
   QuranSession,
   SlotCode,
   XpTransaction,
@@ -21,6 +25,8 @@ export interface SyncTombstones {
   customDhikr: string[];
   quranSessions: string[];
   adhkarFavorites: string[];
+  quranBookmarks?: string[];
+  quranFavoriteSurahs?: string[];
 }
 
 export interface SyncConflictRecord {
@@ -52,6 +58,8 @@ export function createEmptyTombstones(): SyncTombstones {
     customDhikr: [],
     quranSessions: [],
     adhkarFavorites: [],
+    quranBookmarks: [],
+    quranFavoriteSurahs: [],
   };
 }
 
@@ -61,6 +69,12 @@ function mergeTombstones(a: SyncTombstones, b: SyncTombstones): SyncTombstones {
     customDhikr: Array.from(new Set([...a.customDhikr, ...b.customDhikr])),
     quranSessions: Array.from(new Set([...a.quranSessions, ...b.quranSessions])),
     adhkarFavorites: Array.from(new Set([...a.adhkarFavorites, ...b.adhkarFavorites])),
+    quranBookmarks: Array.from(
+      new Set([...(a.quranBookmarks ?? []), ...(b.quranBookmarks ?? [])])
+    ),
+    quranFavoriteSurahs: Array.from(
+      new Set([...(a.quranFavoriteSurahs ?? []), ...(b.quranFavoriteSurahs ?? [])])
+    ),
   };
 }
 
@@ -323,6 +337,63 @@ export function mergeSyncEnvelopes(
     (x) => x.sourceKey
   );
 
+  // Quran Ayah progress: union readDateKeys, preserve earliest firstReadAt & max readCount!
+  const qProgMap = new Map<string, QuranAyahProgress>();
+  for (const row of [...(lData.quranProgress ?? []), ...(rData.quranProgress ?? [])]) {
+    const prev = qProgMap.get(row.ayahKey);
+    if (!prev) {
+      qProgMap.set(row.ayahKey, row);
+    } else {
+      const mergedDates = Array.from(
+        new Set([...(prev.readDateKeys ?? []), ...(row.readDateKeys ?? [])])
+      ).sort();
+      qProgMap.set(row.ayahKey, {
+        ...prev,
+        ...row,
+        readCount: Math.max(prev.readCount, row.readCount, mergedDates.length),
+        firstReadAt: prev.firstReadAt < row.firstReadAt ? prev.firstReadAt : row.firstReadAt,
+        lastReadAt: prev.lastReadAt > row.lastReadAt ? prev.lastReadAt : row.lastReadAt,
+        lastReadDateKey:
+          prev.lastReadDateKey > row.lastReadDateKey ? prev.lastReadDateKey : row.lastReadDateKey,
+        readDateKeys: mergedDates,
+        updatedAt: prev.updatedAt > row.updatedAt ? prev.updatedAt : row.updatedAt,
+      });
+    }
+  }
+  const quranProgress = Array.from(qProgMap.values());
+
+  // Quran Bookmarks & Favorite Surahs (honor tombstones!)
+  const quranBookmarks = mergeByKeyTimestamp<QuranBookmark>(
+    lData.quranBookmarks ?? [],
+    rData.quranBookmarks ?? [],
+    (b) => b.id,
+    new Set(deletedIds.quranBookmarks ?? [])
+  );
+  const quranFavoriteSurahs = mergeByKeyTimestamp<QuranFavoriteSurah>(
+    lData.quranFavoriteSurahs ?? [],
+    rData.quranFavoriteSurahs ?? [],
+    (f) => String(f.surahNumber),
+    new Set(deletedIds.quranFavoriteSurahs ?? [])
+  );
+
+  // Quran Reader Settings: latest updatedAt
+  let quranSettings = lData.quranSettings ?? null;
+  if (!quranSettings) {
+    quranSettings = rData.quranSettings ?? null;
+  } else if (
+    rData.quranSettings &&
+    rData.quranSettings.updatedAt > quranSettings.updatedAt
+  ) {
+    quranSettings = rData.quranSettings;
+  }
+
+  // Quran Listening Logs: dedupe by id
+  const quranListeningLogs = mergeByKeyTimestamp<QuranListeningLog>(
+    lData.quranListeningLogs ?? [],
+    rData.quranListeningLogs ?? [],
+    (l) => l.id
+  );
+
   const nowIso = new Date().toISOString();
 
   const merged: SyncEnvelope = {
@@ -350,6 +421,11 @@ export function mergeSyncEnvelopes(
       customDhikrLogs,
       quranSessions,
       xpTransactions,
+      quranProgress,
+      quranBookmarks,
+      quranFavoriteSurahs,
+      quranSettings,
+      quranListeningLogs,
     },
   };
 
