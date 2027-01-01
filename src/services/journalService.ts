@@ -697,7 +697,8 @@ export async function syncDailyTrackingAndReview(
 
       const inActiveCycle =
         Boolean(activeMenstruation) && cursor >= activeMenstruation!.startDate;
-      const exemptDay = inActiveCycle || isDateExempt(cursor, exemptions);
+      // Historical estimated menstrual cycles NEVER auto-create today or future exemptions!
+      const exemptDay = inActiveCycle || isDateExempt(cursor, exemptions, todayKey);
       const pendingHere: PrayerType[] = [];
 
       for (const prayer of PRAYER_TYPES) {
@@ -770,8 +771,14 @@ export async function addExemptionPeriod(
   exemption: Omit<ExemptionPeriod, 'id' | 'createdAt'>,
   todayKey: string = getTodayDateKey()
 ): Promise<{ exemption: ExemptionPeriod; affectedSlots: number }> {
+  const yesterdayKey = shiftDateKey(todayKey, -1);
   const newEx: ExemptionPeriod = {
     ...exemption,
+    // Historical estimated cycles are strictly capped at yesterday so they never create future exemptions
+    endDate:
+      exemption.isEstimated && (!exemption.endDate || exemption.endDate >= todayKey)
+        ? yesterdayKey
+        : exemption.endDate,
     id: makeId('ex'),
     createdAt: new Date().toISOString(),
   };
@@ -790,9 +797,10 @@ export async function addExemptionPeriod(
       for (let day = 1; day <= m.daysInMonth; day++) {
         const dateKey = formatDateKey(new Date(m.year, m.month - 1, day, 12, 0, 0, 0));
         if (dateKey > todayKey) continue;
-        if (!isDateExempt(dateKey, [newEx])) continue;
+        if (!isDateExempt(dateKey, [newEx], todayKey)) continue;
         for (const p of PRAYER_TYPES) {
           const code = getSlotCode(cur, day, p);
+          // Strictly preserve completed ('d') and recovered ('q') prayer records!
           if (code === 'm' || code === 'p' || code === 'u') {
             if (code === 'm') deltaMissed -= 1;
             cur = setSlotCode(cur, day, p, 'x');
@@ -821,6 +829,101 @@ export async function addExemptionPeriod(
   });
 
   return { exemption: newEx, affectedSlots };
+}
+
+/**
+ * Updates an existing exemption period (e.g. editing Postpartum start/end dates or historical
+ * Menstruation cycle estimates) cleanly: restores slots that are no longer exempt (unless covered
+ * by another exemption), marks newly exempt slots as 'x', preserves all 'd' & 'q' records,
+ * and recalculates balance snapshots immediately without awarding XP.
+ */
+export async function updateExemptionPeriod(
+  exemptionId: string,
+  patch: Partial<Omit<ExemptionPeriod, 'id' | 'createdAt'>>,
+  todayKey: string = getTodayDateKey()
+): Promise<{ exemption: ExemptionPeriod | null; deltaMissed: number }> {
+  let saved: ExemptionPeriod | null = null;
+  let deltaMissed = 0;
+
+  await db.transaction('rw', ALL_TABLES(), async () => {
+    const prev = await db.exemptions.get(exemptionId);
+    if (!prev) return;
+
+    const yesterdayKey = shiftDateKey(todayKey, -1);
+    const next: ExemptionPeriod = {
+      ...prev,
+      ...patch,
+      endDate:
+        (patch.isEstimated ?? prev.isEstimated) &&
+        (!(patch.endDate ?? prev.endDate) || (patch.endDate ?? prev.endDate)! >= todayKey)
+          ? yesterdayKey
+          : patch.endDate !== undefined
+            ? patch.endDate
+            : prev.endDate,
+    };
+
+    await db.exemptions.put(next);
+    saved = next;
+
+    const allExemptions = await db.exemptions.toArray();
+    const otherExemptions = allExemptions.filter((e) => e.id !== exemptionId);
+    const profile = await db.profile.get('primary');
+    const startKey = profile?.qazaStartDate ?? '1900-01-01';
+
+    const months = await db.prayerMonths.toArray();
+    const updated: PrayerMonthRecord[] = [];
+
+    for (const m of months) {
+      let cur = m;
+      let touched = false;
+      for (let day = 1; day <= m.daysInMonth; day++) {
+        const dateKey = formatDateKey(new Date(m.year, m.month - 1, day, 12, 0, 0, 0));
+        if (dateKey < startKey || dateKey > todayKey) continue;
+
+        const wasExemptByThis = isDateExempt(dateKey, [prev], todayKey);
+        const nowExemptByThis = isDateExempt(dateKey, [next], todayKey);
+        if (wasExemptByThis === nowExemptByThis) continue;
+
+        const exemptByOther = isDateExempt(dateKey, otherExemptions, todayKey);
+
+        for (const p of PRAYER_TYPES) {
+          const code = getSlotCode(cur, day, p);
+          if (nowExemptByThis && !wasExemptByThis) {
+            if (code === 'm' || code === 'p' || code === 'u') {
+              if (code === 'm') deltaMissed -= 1;
+              cur = setSlotCode(cur, day, p, 'x');
+              touched = true;
+            }
+          } else if (wasExemptByThis && !nowExemptByThis && !exemptByOther) {
+            if (code === 'x') {
+              const restored: SlotCode = dateKey === todayKey ? 'p' : 'm';
+              if (restored === 'm') deltaMissed += 1;
+              cur = setSlotCode(cur, day, p, restored);
+              touched = true;
+            }
+          }
+        }
+      }
+      if (touched) updated.push(cur);
+    }
+
+    if (updated.length > 0) {
+      await db.prayerMonths.bulkPut(updated);
+    }
+
+    await db.historicalAdjustments.put({
+      id: makeId('adj'),
+      createdAt: new Date().toISOString(),
+      kind: 'exemption-applied',
+      summary: `Updated exemption "${next.label}".`,
+      deltaMissed,
+      deltaRecovered: 0,
+    });
+
+    await syncSnapshotAndAchievements(todayKey, deltaMissed, 0);
+  });
+
+  return { exemption: saved, deltaMissed };
 }
 
 export async function removeExemptionPeriod(

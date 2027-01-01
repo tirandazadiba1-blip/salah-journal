@@ -7,7 +7,8 @@ import {
   type SlotCode,
   type YearSummary,
 } from '../../domain/types';
-import { useYearMonths } from '../../hooks/useJournalData';
+import { useExemptions, useYearMonths } from '../../hooks/useJournalData';
+import { classifyDateExemption } from '../../services/exemptionsEngine';
 import { getDaySlotCodes } from '../../services/monthSlots';
 import {
   formatDateKey,
@@ -29,10 +30,11 @@ const MiniMonthCard: React.FC<{
   year: number;
   month: number;
   record: PrayerMonthRecord | undefined;
+  exemptions: import('../../domain/types').ExemptionPeriod[];
   qazaStartDate: string;
   todayKey: string;
   onSelectDate: (dateKey: string) => void;
-}> = React.memo(({ year, month, record, qazaStartDate, todayKey, onSelectDate }) => {
+}> = React.memo(({ year, month, record, exemptions, qazaStartDate, todayKey, onSelectDate }) => {
   const daysInMonth = getDaysInYearMonth(year, month);
   const firstWeekday = getFirstWeekdayOfMonth(year, month);
 
@@ -40,7 +42,7 @@ const MiniMonthCard: React.FC<{
   const monthRecovered = record ? sumPrayerCounts(record.recoveredCounts) : 0;
   const isMonthCleared = monthMissed === 0 && monthRecovered > 0;
 
-  const dotClass = (code: SlotCode) => {
+  const dotClass = (code: SlotCode, isEstimatedExempt: boolean) => {
     switch (code) {
       case 'm':
         return 'qaza-dot qaza-dot-missed';
@@ -49,7 +51,9 @@ const MiniMonthCard: React.FC<{
       case 'd':
         return 'qaza-dot qaza-dot-daily';
       case 'x':
-        return 'qaza-dot qaza-dot-exempt';
+        return isEstimatedExempt
+          ? 'qaza-dot qaza-dot-exempt-estimated'
+          : 'qaza-dot qaza-dot-exempt';
       case 'p':
         return 'qaza-dot qaza-dot-pending';
       case 'u':
@@ -123,12 +127,15 @@ const MiniMonthCard: React.FC<{
             codes.maghrib === 'm' ||
             codes.isha === 'm';
 
+          const isEstimatedExempt =
+            classifyDateExemption(dateKey, exemptions, todayKey) === 'estimated';
+
           return (
             <button
               key={day}
               type="button"
               onClick={() => onSelectDate(dateKey)}
-              aria-label={`Inspect ${dateKey}`}
+              aria-label={`Inspect ${dateKey}${isEstimatedExempt ? ' (estimated menstrual exemption)' : ''}`}
               className={`h-[26px] rounded flex flex-col items-center justify-center gap-[1px] transition-colors cursor-pointer ${
                 hasMissed
                   ? 'hover:bg-[var(--status-missed-soft)]'
@@ -143,7 +150,7 @@ const MiniMonthCard: React.FC<{
                   {PRAYER_TYPES.slice(0, 3).map((p) => (
                     <span
                       key={p}
-                      className={`${dotClass(codes[p])} !w-[4.5px] !h-[4.5px]`}
+                      className={`${dotClass(codes[p], isEstimatedExempt)} !w-[4.5px] !h-[4.5px]`}
                     />
                   ))}
                 </span>
@@ -151,7 +158,7 @@ const MiniMonthCard: React.FC<{
                   {PRAYER_TYPES.slice(3, 5).map((p) => (
                     <span
                       key={p}
-                      className={`${dotClass(codes[p])} !w-[4.5px] !h-[4.5px]`}
+                      className={`${dotClass(codes[p], isEstimatedExempt)} !w-[4.5px] !h-[4.5px]`}
                     />
                   ))}
                 </span>
@@ -175,6 +182,7 @@ export const YearCalendarSection: React.FC<YearCalendarSectionProps> = ({
   todayKey,
 }) => {
   const yearMonths = useYearMonths(isExpanded ? yearSummary.year : null);
+  const exemptions = useExemptions();
 
   const monthByNum = useMemo(
     () => new Map(yearMonths.map((m) => [m.month, m])),
@@ -245,6 +253,7 @@ export const YearCalendarSection: React.FC<YearCalendarSectionProps> = ({
                 year={yearSummary.year}
                 month={monthNum}
                 record={monthByNum.get(monthNum)}
+                exemptions={exemptions}
                 qazaStartDate={qazaStartDate}
                 todayKey={todayKey}
                 onSelectDate={onSelectDate}

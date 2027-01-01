@@ -464,6 +464,13 @@
   transform: rotate(-35deg);
 }
 
+.qaza-dot-exempt-estimated {
+  /* Soft dashed square-pill = estimated historical menstrual exemption (visually distinct from confirmed) */
+  background-color: var(--accent-warm-soft);
+  border: 1px dashed var(--accent-warm);
+  border-radius: 2px;
+}
+
 .qaza-dot-unclassified {
   /* Neutral muted dot */
   background-color: var(--status-unclassified);

@@ -220,7 +220,11 @@ export const QazaJournalPage: React.FC = () => {
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="qaza-dot qaza-dot-exempt !w-2 !h-2" />
-                  Exempt
+                  Confirmed Exempt
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="qaza-dot qaza-dot-exempt-estimated !w-2 !h-2" />
+                  Estimated Menstrual
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="qaza-dot qaza-dot-unclassified !w-2 !h-2" />

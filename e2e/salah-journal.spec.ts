@@ -35,8 +35,23 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.getByLabel('Custom Starting Date').blur();
     await page.getByRole('button', { name: /Continue$/i }).click();
 
-    // Step 4: "Calculate Your Missed Prayers" (verify non-zero balance shown!)
+    // Step 4: "Calculate Your Missed Prayers" & redesigned "Adjust your missed prayer estimate"
     await expect(page.getByText('Calculate Your Missed Prayers')).toBeVisible();
+    await expect(page.getByText('Adjust your missed prayer estimate')).toBeVisible();
+    // Both Menstruation & Postpartum toggles MUST be disabled by default
+    const mensToggle = page.getByRole('switch', { name: /Menstruation historical exemption/i });
+    const nifasToggle = page.getByRole('switch', { name: /Postpartum bleeding \(Nifas\) exemption/i });
+    await expect(mensToggle).toHaveAttribute('aria-checked', 'false');
+    await expect(nifasToggle).toHaveAttribute('aria-checked', 'false');
+    // Test enabling Postpartum toggle, adding a 2-day confirmed period using custom DatePicker, then toggling back off cleanly
+    await nifasToggle.click();
+    await expect(nifasToggle).toHaveAttribute('aria-checked', 'true');
+    await page.getByLabel('Start date').fill('23 December 2026');
+    await page.getByLabel('Start date').blur();
+    await page.getByLabel('End date').fill('24 December 2026');
+    await page.getByLabel('End date').blur();
+    await page.getByRole('button', { name: /Add postpartum period/i }).click();
+    await expect(page.getByText(/23 December 2026 → 24 December 2026/i)).toBeVisible();
     await page.locator('#onb-confirm-estimate').check();
     await page.getByRole('button', { name: /Continue$/i }).click();
 

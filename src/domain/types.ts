@@ -90,6 +90,8 @@ export interface QazaTransaction {
 export type ExemptionCategory = 'menstruation' | 'postpartum' | 'other';
 export type ExemptionMode = 'range' | 'recurring';
 
+export type ExemptionStartPrecision = 'exact' | 'month-year' | 'age';
+
 export interface ExemptionPeriod {
   id: string;
   category: ExemptionCategory;
@@ -99,6 +101,12 @@ export interface ExemptionPeriod {
   endDate?: string; // YYYY-MM-DD (undefined while active ongoing cycle)
   /** True when user is currently in an active Menstrual Cycle exemption mode */
   isActive?: boolean;
+  /** True for historical recurring menstrual estimates; false/undefined for confirmed user-entered periods */
+  isEstimated?: boolean;
+  /** How the user specified the starting point for a historical menstrual estimate */
+  startPrecision?: ExemptionStartPrecision;
+  /** Approximate age used to derive the corresponding birthday starting date */
+  approximateAge?: number;
   daysPerCycle?: number;
   cycleLengthDays?: number;
   anchorDayOfMonth?: number;

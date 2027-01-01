@@ -4,13 +4,17 @@ import {
   AlertTriangle,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   CloudOff,
   Compass,
   Download,
+  Edit3,
   Eye,
   HeartHandshake,
   History,
+  Info,
   KeyRound,
   Lock,
   Palette,
@@ -26,7 +30,7 @@ import {
 import { APP_VERSION, CURRENT_SCHEMA_VERSION } from '../../db/database';
 import type {
   ExemptionCategory,
-  ExemptionMode,
+  ExemptionStartPrecision,
   QazaStartOption,
   ThemeId,
 } from '../../domain/types';
@@ -43,12 +47,14 @@ import {
   validateBackupJson,
   type BackupValidationResult,
 } from '../../services/backupService';
+import { resolveFirstPeriodStartDate } from '../../services/exemptionsEngine';
 import { computeStartDateChange } from '../../services/historicalEstimator';
 import {
   addExemptionPeriod,
   applyQazaStartDateChange,
   removeExemptionPeriod,
   resetAllApplicationData,
+  updateExemptionPeriod,
   updateProfileFields,
 } from '../../services/journalService';
 import { generateRecoveryPassphrase } from '../../services/syncCrypto';
@@ -69,8 +75,11 @@ import { THEME_LIST } from '../../themes/themes';
 import {
   calculateAge,
   calculateQazaStartDate,
+  formatDayMonthYear,
   formatShortDate,
+  getYearOfDateKey,
   isValidDateKey,
+  shiftDateKey,
 } from '../../utils/dates';
 import { ThemeMiniBadgeIcon } from '../../components/artwork/ThemeDecorations';
 import { DatePickerInput } from '../../components/ui/DatePickerInput';
@@ -109,14 +118,28 @@ export const SettingsPage: React.FC = () => {
   const [fillEarlierAs, setFillEarlierAs] = useState<'m' | 'u'>('m');
   const [showStartPreview, setShowStartPreview] = useState(false);
 
-  // Add Exemption form (advanced partial-day & historical corrections)
-  const [exCat, setExCat] = useState<ExemptionCategory>('menstruation');
-  const [exMode, setExMode] = useState<ExemptionMode>('range');
-  const [exLabel, setExLabel] = useState('');
-  const [exStart, setExStart] = useState(todayKey);
-  const [exEnd, setExEnd] = useState(todayKey);
-  const [exDays, setExDays] = useState(6);
-  const [exCycleLen, setExCycleLen] = useState(28);
+  // Redesigned Historical Exemptions state (Menstruation Estimate + Postpartum Nifas + Advanced)
+  const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
+  const [showMenstruationForm, setShowMenstruationForm] = useState(false);
+  const [mensPrecision, setMensPrecision] = useState<ExemptionStartPrecision>('age');
+  const [mensExactDate, setMensExactDate] = useState(profile?.qazaStartDate ?? '');
+  const [mensApproxMonth, setMensApproxMonth] = useState(1);
+  const [mensApproxYear, setMensApproxYear] = useState(2010);
+  const [mensApproxAge, setMensApproxAge] = useState(12);
+  const [mensDurationDays, setMensDurationDays] = useState(6);
+  const [mensCycleLenDays, setMensCycleLenDays] = useState(28);
+  const [editingMensId, setEditingMensId] = useState<string | null>(null);
+
+  const [showPostpartumForm, setShowPostpartumForm] = useState(false);
+  const [nifasStart, setNifasStart] = useState('');
+  const [nifasEnd, setNifasEnd] = useState('');
+  const [editingNifasId, setEditingNifasId] = useState<string | null>(null);
+
+  const [showAdvancedExemptions, setShowAdvancedExemptions] = useState(false);
+  const [advCat, setAdvCat] = useState<ExemptionCategory>('other');
+  const [advLabel, setAdvLabel] = useState('');
+  const [advStart, setAdvStart] = useState('');
+  const [advEnd, setAdvEnd] = useState('');
 
   // Google Account & Encrypted Drive Sync state
   const [syncMeta, setSyncMeta] = useState<SyncMetadataState | null>(null);
@@ -190,6 +213,29 @@ export const SettingsPage: React.FC = () => {
     fillEarlierAs,
   ]);
 
+  const resolvedMensPreview = useMemo(
+    () =>
+      resolveFirstPeriodStartDate({
+        precision: mensPrecision,
+        exactDate: mensExactDate,
+        approxMonth: mensApproxMonth,
+        approxYear: mensApproxYear,
+        approxAge: mensApproxAge,
+        dateOfBirth: dob || profile?.dateOfBirth,
+        maxDateKey: yesterdayKey,
+      }),
+    [
+      mensPrecision,
+      mensExactDate,
+      mensApproxMonth,
+      mensApproxYear,
+      mensApproxAge,
+      dob,
+      profile?.dateOfBirth,
+      yesterdayKey,
+    ]
+  );
+
   if (!profile) return null;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -222,35 +268,113 @@ export const SettingsPage: React.FC = () => {
     });
   };
 
-  const handleAddExemption = async (e: React.FormEvent) => {
+  const handleSaveMenstruationEstimate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isValidDateKey(exStart)) return;
-    if (exMode === 'range' && (!isValidDateKey(exEnd) || exEnd < exStart)) return;
+    if (!resolvedMensPreview.startDate) return;
+    const label = `Estimated menstruation (${mensDurationDays}d every ${mensCycleLenDays}d)`;
+    if (editingMensId) {
+      await updateExemptionPeriod(
+        editingMensId,
+        {
+          label,
+          startDate: resolvedMensPreview.startDate,
+          endDate: yesterdayKey,
+          isEstimated: true,
+          startPrecision: mensPrecision,
+          approximateAge: mensPrecision === 'age' ? mensApproxAge : undefined,
+          daysPerCycle: mensDurationDays,
+          cycleLengthDays: mensCycleLenDays,
+        },
+        todayKey
+      );
+      setEditingMensId(null);
+      setShowMenstruationForm(false);
+      pushToast({
+        title: 'Menstrual estimate updated',
+        description: 'Historical calendar and Qaza balance recalculated cleanly.',
+      });
+    } else {
+      const { affectedSlots } = await addExemptionPeriod(
+        {
+          category: 'menstruation',
+          mode: 'recurring',
+          isEstimated: true,
+          startPrecision: mensPrecision,
+          approximateAge: mensPrecision === 'age' ? mensApproxAge : undefined,
+          label,
+          startDate: resolvedMensPreview.startDate,
+          endDate: yesterdayKey,
+          daysPerCycle: mensDurationDays,
+          cycleLengthDays: mensCycleLenDays,
+        },
+        todayKey
+      );
+      setShowMenstruationForm(false);
+      pushToast({
+        title: 'Historical menstrual estimate applied',
+        description: `${affectedSlots.toLocaleString()} historical prayers marked exempt without touching completed prayers.`,
+      });
+    }
+  };
 
-    const label =
-      exLabel.trim() ||
-      (exCat === 'menstruation'
-        ? exMode === 'recurring'
-          ? `Recurring menstruation (${exDays}d / ${exCycleLen}d)`
-          : 'Menstruation exemption'
-        : exCat === 'postpartum'
-          ? 'Postpartum exemption'
-          : 'Exemption period');
+  const handleSavePostpartum = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidDateKey(nifasStart) || !isValidDateKey(nifasEnd) || nifasEnd < nifasStart) return;
+    if (editingNifasId) {
+      await updateExemptionPeriod(
+        editingNifasId,
+        {
+          startDate: nifasStart,
+          endDate: nifasEnd,
+          isEstimated: false,
+        },
+        todayKey
+      );
+      setEditingNifasId(null);
+      setNifasStart('');
+      setNifasEnd('');
+      pushToast({
+        title: 'Postpartum period updated',
+        description: 'Calendar and remaining Qaza recalculated automatically.',
+      });
+    } else {
+      const { affectedSlots } = await addExemptionPeriod(
+        {
+          category: 'postpartum',
+          mode: 'range',
+          isEstimated: false,
+          label: 'Postpartum bleeding (Nifas)',
+          startDate: nifasStart,
+          endDate: nifasEnd,
+        },
+        todayKey
+      );
+      setNifasStart('');
+      setNifasEnd('');
+      pushToast({
+        title: 'Postpartum period added',
+        description: `${affectedSlots.toLocaleString()} prayers marked exempt (no double-counting with overlapping dates).`,
+      });
+    }
+  };
 
+  const handleAddAdvancedExemption = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidDateKey(advStart) || !isValidDateKey(advEnd) || advEnd < advStart) return;
     const { affectedSlots } = await addExemptionPeriod(
       {
-        category: exCat,
-        mode: exMode,
-        label,
-        startDate: exStart,
-        endDate: exMode === 'range' ? exEnd : undefined,
-        daysPerCycle: exMode === 'recurring' ? exDays : undefined,
-        cycleLengthDays: exMode === 'recurring' ? exCycleLen : undefined,
+        category: advCat,
+        mode: 'range',
+        isEstimated: false,
+        label: advLabel.trim() || 'Confirmed exemption period',
+        startDate: advStart,
+        endDate: advEnd,
       },
       todayKey
     );
-
-    setExLabel('');
+    setAdvLabel('');
+    setAdvStart('');
+    setAdvEnd('');
     pushToast({
       title: 'Exemption period added',
       description: `Marked ${affectedSlots} prayer slots exempt and updated balance.`,
@@ -846,128 +970,393 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 5. Exemptions & Partial-Day Corrections */}
+      {/* 5. Adjust Your Missed Prayer Estimate (Historical Menstruation & Postpartum Nifas) */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
-            <h2 className="text-2xl font-bold">Exemption Periods &amp; Corrections</h2>
+          <div>
+            <div className="flex items-center gap-2">
+              <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
+              <h2 className="text-2xl font-bold">Adjust your missed prayer estimate</h2>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
+              Stored locally on your device, and protected with client-side encryption if you enable optional Google Drive sync. Completed prayers are always preserved, and historical estimates never create future exemptions.
+            </p>
           </div>
           <Link to="/qaza" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
             Edit individual prayers on any date →
           </Link>
         </div>
 
-        <form onSubmit={handleAddExemption} className="journal-card-soft p-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <select
-              aria-label="Category"
-              value={exCat}
-              onChange={(e) => setExCat(e.target.value as ExemptionCategory)}
-              className="journal-input text-sm"
+        {/* Toggle 1: Historical Menstruation Estimate */}
+        <div className="journal-card-soft p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">Menstruation (Historical Estimate)</p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Estimate past menstrual days automatically; ongoing cycles stay controlled by the daily toggle.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showMenstruationForm}
+              aria-label="Toggle historical menstruation editor"
+              onClick={() => setShowMenstruationForm((v) => !v)}
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                showMenstruationForm
+                  ? 'bg-[var(--accent-primary)]'
+                  : 'bg-[var(--border-strong)]'
+              }`}
             >
-              <option value="menstruation">Menstruation</option>
-              <option value="postpartum">Postpartum</option>
-              <option value="other">Other</option>
-            </select>
-            <select
-              aria-label="Mode"
-              value={exMode}
-              onChange={(e) => setExMode(e.target.value as ExemptionMode)}
-              className="journal-input text-sm"
-            >
-              <option value="range">Specific Date Range</option>
-              <option value="recurring">Recurring Cycle</option>
-            </select>
-            <input
-              type="text"
-              placeholder="Optional label"
-              value={exLabel}
-              onChange={(e) => setExLabel(e.target.value)}
-              className="journal-input text-sm"
-            />
+              <span
+                className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                  showMenstruationForm ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <DatePickerInput
-              label="Exemption Start Date"
-              max={todayKey}
-              value={exStart}
-              onChange={setExStart}
-            />
-            {exMode === 'range' ? (
-              <DatePickerInput
-                label="Exemption End Date"
-                min={exStart || undefined}
-                max={todayKey}
-                value={exEnd}
-                onChange={setExEnd}
-              />
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
+          {showMenstruationForm && (
+            <form onSubmit={handleSaveMenstruationEstimate} className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="inline-flex flex-wrap gap-1.5 rounded-xl bg-[var(--bg-surface)] p-1 border border-[var(--border-subtle)] text-xs">
+                {(
+                  [
+                    { id: 'age', label: 'Approximate age' },
+                    { id: 'month-year', label: 'Month & year' },
+                    { id: 'exact', label: 'Exact date' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMensPrecision(opt.id)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      mensPrecision === opt.id
+                        ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {mensPrecision === 'exact' && (
+                <DatePickerInput
+                  label="First menstrual period date"
+                  value={mensExactDate}
+                  min={profile.dateOfBirth || '1920-01-01'}
+                  max={yesterdayKey}
+                  onChange={setMensExactDate}
+                />
+              )}
+
+              {mensPrecision === 'month-year' && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="text-xs">
+                    <span className="block text-[var(--text-muted)] mb-1">Month</span>
+                    <select
+                      value={mensApproxMonth}
+                      onChange={(e) => setMensApproxMonth(Number(e.target.value))}
+                      className="journal-input !min-h-[40px] text-sm"
+                    >
+                      {[
+                        'January', 'February', 'March', 'April', 'May', 'June',
+                        'July', 'August', 'September', 'October', 'November', 'December',
+                      ].map((mName, idx) => (
+                        <option key={mName} value={idx + 1}>{mName}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-xs">
+                    <span className="block text-[var(--text-muted)] mb-1">Year</span>
+                    <input
+                      type="number"
+                      min={1920}
+                      max={getYearOfDateKey(yesterdayKey)}
+                      value={mensApproxYear}
+                      onChange={(e) => setMensApproxYear(Number(e.target.value) || 2010)}
+                      className="journal-input !min-h-[40px] text-sm"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {mensPrecision === 'age' && (
+                <label className="block text-xs max-w-[200px]">
+                  <span className="block text-[var(--text-muted)] mb-1">Approximate age</span>
+                  <input
+                    type="number"
+                    min={7}
+                    max={60}
+                    value={mensApproxAge}
+                    onChange={(e) => setMensApproxAge(Math.max(7, Math.min(60, Number(e.target.value) || 12)))}
+                    className="journal-input !min-h-[40px] text-sm"
+                  />
+                </label>
+              )}
+
+              {resolvedMensPreview.disclosure && (
+                <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-surface)] rounded-xl px-3 py-2 flex items-start gap-2">
+                  <Info className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5" />
+                  <span>{resolvedMensPreview.disclosure}</span>
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="text-xs">
-                  <span className="block font-medium mb-1.5">Days / cycle</span>
+                  <span className="block font-medium mb-1">Average bleeding duration (days)</span>
                   <input
                     type="number"
                     min={1}
                     max={15}
-                    value={exDays}
-                    onChange={(e) => setExDays(Math.max(1, Number(e.target.value) || 6))}
-                    className="journal-input text-sm"
+                    value={mensDurationDays}
+                    onChange={(e) => setMensDurationDays(Math.max(1, Math.min(15, Number(e.target.value) || 6)))}
+                    className="journal-input !min-h-[40px] text-sm"
                   />
                 </label>
                 <label className="text-xs">
-                  <span className="block font-medium mb-1.5">Cycle length</span>
+                  <span className="block font-medium mb-1">Average cycle length (days)</span>
                   <input
                     type="number"
                     min={20}
                     max={45}
-                    value={exCycleLen}
-                    onChange={(e) => setExCycleLen(Math.max(20, Number(e.target.value) || 28))}
-                    className="journal-input text-sm"
+                    value={mensCycleLenDays}
+                    onChange={(e) => setMensCycleLenDays(Math.max(20, Math.min(45, Number(e.target.value) || 28)))}
+                    className="journal-input !min-h-[40px] text-sm"
                   />
                 </label>
               </div>
-            )}
+
+              <div className="flex gap-2">
+                <button type="submit" disabled={!resolvedMensPreview.startDate} className="btn-primary text-xs">
+                  {editingMensId ? 'Save Menstrual Estimate' : 'Apply Menstrual Estimate'}
+                </button>
+                {editingMensId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMensId(null);
+                      setShowMenstruationForm(false);
+                    }}
+                    className="btn-ghost text-xs"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </div>
+
+        {/* Toggle 2: Postpartum bleeding (Nifas) */}
+        <div className="journal-card-soft p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">Postpartum bleeding (Nifas)</p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Add or edit exact start and end dates (no fixed duration assumed).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showPostpartumForm}
+              aria-label="Toggle postpartum bleeding editor"
+              onClick={() => setShowPostpartumForm((v) => !v)}
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                showPostpartumForm
+                  ? 'bg-[var(--accent-primary)]'
+                  : 'bg-[var(--border-strong)]'
+              }`}
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                  showPostpartumForm ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
           </div>
 
-          <button type="submit" className="btn-secondary">
-            <Plus className="w-4 h-4" /> Add Exemption Period
-          </button>
-        </form>
+          {showPostpartumForm && (
+            <form onSubmit={handleSavePostpartum} className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <DatePickerInput
+                  label="Start date"
+                  value={nifasStart}
+                  max={yesterdayKey}
+                  onChange={setNifasStart}
+                />
+                <DatePickerInput
+                  label="End date"
+                  value={nifasEnd}
+                  min={nifasStart || undefined}
+                  max={yesterdayKey}
+                  onChange={setNifasEnd}
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={!isValidDateKey(nifasStart) || !isValidDateKey(nifasEnd) || nifasEnd < nifasStart}
+                  className="btn-secondary text-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  {editingNifasId ? 'Save postpartum period' : 'Add postpartum period'}
+                </button>
+                {editingNifasId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingNifasId(null);
+                      setNifasStart('');
+                      setNifasEnd('');
+                    }}
+                    className="btn-ghost text-xs"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </div>
 
+        {/* Recorded Exemptions List (clearly distinguishing Estimated vs Confirmed!) */}
         {exemptions.length > 0 ? (
           <div className="space-y-2">
             {exemptions.map((ex) => (
               <div
                 key={ex.id}
-                className="journal-card-soft px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                className="journal-card-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div>
-                  <p className="font-semibold text-sm">
-                    {ex.label} {ex.isActive ? '(Active)' : ''}
+                  <p className="font-semibold text-sm flex flex-wrap items-center gap-1.5">
+                    <span>{ex.label}</span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                        ex.isEstimated
+                          ? 'bg-[var(--accent-warm-soft)] text-[var(--accent-warm)]'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                      }`}
+                    >
+                      {ex.isActive ? 'Active Daily' : ex.isEstimated ? 'Estimated' : 'Confirmed'}
+                    </span>
                   </p>
                   <p className="text-[var(--text-muted)]">
                     {ex.mode === 'range'
-                      ? `${ex.startDate} → ${ex.isActive ? 'Ongoing' : ex.endDate ?? ex.startDate}`
-                      : `Recurring from ${ex.startDate} (${ex.daysPerCycle}d every ${ex.cycleLengthDays}d)`}
+                      ? `${formatDayMonthYear(ex.startDate)} → ${ex.isActive ? 'Ongoing' : formatDayMonthYear(ex.endDate ?? ex.startDate)}`
+                      : `From ${formatDayMonthYear(ex.startDate)} through ${formatDayMonthYear(ex.endDate ?? yesterdayKey)} (${ex.daysPerCycle}d every ${ex.cycleLengthDays}d)`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveExemption(ex.id)}
-                  className="btn-ghost !min-h-[36px] !px-2.5 text-[var(--status-missed)]"
-                >
-                  <Trash2 className="w-4 h-4" /> Remove
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {ex.category === 'postpartum' && ex.mode === 'range' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPostpartumForm(true);
+                        setEditingNifasId(ex.id);
+                        setNifasStart(ex.startDate);
+                        setNifasEnd(ex.endDate ?? ex.startDate);
+                      }}
+                      className="btn-ghost !min-h-[34px] !px-2.5 text-xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> Edit
+                    </button>
+                  )}
+                  {ex.isEstimated && ex.mode === 'recurring' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenstruationForm(true);
+                        setEditingMensId(ex.id);
+                        setMensPrecision(ex.startPrecision ?? 'exact');
+                        setMensExactDate(ex.startDate);
+                        if (ex.approximateAge) setMensApproxAge(ex.approximateAge);
+                        if (ex.daysPerCycle) setMensDurationDays(ex.daysPerCycle);
+                        if (ex.cycleLengthDays) setMensCycleLenDays(ex.cycleLengthDays);
+                      }}
+                      className="btn-ghost !min-h-[34px] !px-2.5 text-xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> Edit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveExemption(ex.id)}
+                    className="btn-ghost !min-h-[34px] !px-2.5 text-[var(--status-missed)]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Remove
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         ) : (
           <p className="text-xs text-[var(--text-muted)]">
-            No exemption periods recorded yet.
+            No historical exemption periods recorded yet.
           </p>
         )}
+
+        {/* Collapsible Advanced Exemption Settings (hidden unless requested!) */}
+        <div className="pt-2 border-t border-[var(--border-subtle)]">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedExemptions((v) => !v)}
+            aria-expanded={showAdvancedExemptions}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            {showAdvancedExemptions ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+            <span>{showAdvancedExemptions ? 'Hide advanced exemption settings' : 'Show advanced exemption settings'}</span>
+          </button>
+
+          {showAdvancedExemptions && (
+            <form onSubmit={handleAddAdvancedExemption} className="journal-card-soft p-4 mt-3 space-y-3">
+              <p className="text-xs text-[var(--text-secondary)]">
+                Add a custom confirmed date range (e.g. partial historical correction or other confirmed exemption).
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  aria-label="Advanced exemption category"
+                  value={advCat}
+                  onChange={(e) => setAdvCat(e.target.value as ExemptionCategory)}
+                  className="journal-input text-sm"
+                >
+                  <option value="other">Other</option>
+                  <option value="menstruation">Confirmed Menstruation Range</option>
+                  <option value="postpartum">Postpartum (Nifas)</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="Optional label"
+                  value={advLabel}
+                  onChange={(e) => setAdvLabel(e.target.value)}
+                  className="journal-input text-sm"
+                />
+                <DatePickerInput
+                  label="Start Date"
+                  max={todayKey}
+                  value={advStart}
+                  onChange={setAdvStart}
+                />
+                <DatePickerInput
+                  label="End Date"
+                  min={advStart || undefined}
+                  max={todayKey}
+                  value={advEnd}
+                  onChange={setAdvEnd}
+                />
+              </div>
+              <button type="submit" className="btn-secondary text-xs">
+                <Plus className="w-4 h-4" /> Add Custom Exemption
+              </button>
+            </form>
+          )}
+        </div>
       </section>
 
       {/* 6. Local JSON Backup & Restore */}

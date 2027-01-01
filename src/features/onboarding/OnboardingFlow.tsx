@@ -5,8 +5,11 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Compass,
+  Edit3,
   HeartHandshake,
   Info,
   KeyRound,
@@ -20,13 +23,17 @@ import {
   PRAYER_LABELS,
   PRAYER_TYPES,
   createEmptyPrayerCounts,
-  type ExemptionCategory,
   type ExemptionPeriod,
+  type ExemptionStartPrecision,
   type GoalPlanId,
   type PrayerCounts,
   type QazaStartOption,
   type ThemeId,
 } from '../../domain/types';
+import {
+  countCombinedExemptionBreakdown,
+  resolveFirstPeriodStartDate,
+} from '../../services/exemptionsEngine';
 import {
   buildPlanRecommendation,
   createDefaultGoalSettings,
@@ -48,9 +55,12 @@ import { THEME_LIST, applyThemeToDocument } from '../../themes/themes';
 import {
   calculateAge,
   calculateQazaStartDate,
+  formatDayMonthYear,
   formatShortDate,
   getTodayDateKey,
+  getYearOfDateKey,
   isValidDateKey,
+  shiftDateKey,
 } from '../../utils/dates';
 import { ThemeCornerMotif, ThemeMiniBadgeIcon } from '../../components/artwork/ThemeDecorations';
 import { DatePickerInput } from '../../components/ui/DatePickerInput';
@@ -87,24 +97,31 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   const [customStartDate, setCustomStartDate] = useState('');
 
   // Step 4: Calculate Your Missed Prayers (default 0% excluded so full calculated days appear immediately!)
+  const [showAdvancedAdjustments, setShowAdvancedAdjustments] = useState(false);
   const [estimatedCompletedPercent, setEstimatedCompletedPercent] = useState(0);
   const [knownRanges, setKnownRanges] = useState<CompletedDateRange[]>([]);
   const [newRangeStart, setNewRangeStart] = useState('');
   const [newRangeEnd, setNewRangeEnd] = useState('');
   const [knownCounts, setKnownCounts] = useState<PrayerCounts>(createEmptyPrayerCounts());
 
-  // Exemptions
-  const [exemptions, setExemptions] = useState<ExemptionPeriod[]>([]);
-  const [useRecurringCycle, setUseRecurringCycle] = useState(false);
-  const [recurringStart, setRecurringStart] = useState('');
-  const [recurringDaysPerCycle, setRecurringDaysPerCycle] = useState(6);
-  const [recurringCycleLen, setRecurringCycleLen] = useState(28);
+  // Redesigned Historical Exemptions: Two independent toggles, both disabled by default
+  const [enableMenstruationEstimate, setEnableMenstruationEstimate] = useState(false);
+  const [mensPrecision, setMensPrecision] = useState<ExemptionStartPrecision>('age');
+  const [mensExactDate, setMensExactDate] = useState('');
+  const [mensApproxMonth, setMensApproxMonth] = useState(1);
+  const [mensApproxYear, setMensApproxYear] = useState(2010);
+  const [mensApproxAge, setMensApproxAge] = useState(12);
+  const [mensDurationDays, setMensDurationDays] = useState(6);
+  const [mensCycleLenDays, setMensCycleLenDays] = useState(28);
 
-  const [exCat, setExCat] = useState<ExemptionCategory>('menstruation');
-  const [exStart, setExStart] = useState('');
-  const [exEnd, setExEnd] = useState('');
-  const [exLabel, setExLabel] = useState('');
+  const [enablePostpartum, setEnablePostpartum] = useState(false);
+  const [postpartumPeriods, setPostpartumPeriods] = useState<ExemptionPeriod[]>([]);
+  const [nifasStart, setNifasStart] = useState('');
+  const [nifasEnd, setNifasEnd] = useState('');
+  const [editingNifasId, setEditingNifasId] = useState<string | null>(null);
   const [estimationConfirmed, setEstimationConfirmed] = useState(false);
+
+  const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
 
   // Step 5: Goal pace selection
   const [selectedPlanId, setSelectedPlanId] = useState<GoalPlanId | 'later'>('balanced');
@@ -185,22 +202,79 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
     return calculateQazaStartDate(dateOfBirth, startOption, undefined, todayKey);
   }, [dateOfBirth, startOption, customStartDate, todayKey]);
 
+  const resolvedMenstruationStart = useMemo(
+    () =>
+      resolveFirstPeriodStartDate({
+        precision: mensPrecision,
+        exactDate: mensExactDate,
+        approxMonth: mensApproxMonth,
+        approxYear: mensApproxYear,
+        approxAge: mensApproxAge,
+        dateOfBirth,
+        maxDateKey: yesterdayKey,
+      }),
+    [
+      mensPrecision,
+      mensExactDate,
+      mensApproxMonth,
+      mensApproxYear,
+      mensApproxAge,
+      dateOfBirth,
+      yesterdayKey,
+    ]
+  );
+
   const effectiveExemptions = useMemo<ExemptionPeriod[]>(() => {
-    const list = [...exemptions];
-    if (useRecurringCycle && isValidDateKey(recurringStart)) {
-      list.unshift({
-        id: 'onb_recurring_cycle',
+    const list: ExemptionPeriod[] = [];
+    if (enableMenstruationEstimate && resolvedMenstruationStart.startDate) {
+      list.push({
+        id: 'onb_est_menstruation',
         category: 'menstruation',
         mode: 'recurring',
-        label: `Recurring cycle (${recurringDaysPerCycle} days / ${recurringCycleLen}d)`,
-        startDate: recurringStart,
-        daysPerCycle: recurringDaysPerCycle,
-        cycleLengthDays: recurringCycleLen,
+        isEstimated: true,
+        startPrecision: mensPrecision,
+        approximateAge: mensPrecision === 'age' ? mensApproxAge : undefined,
+        label: `Estimated menstruation (${mensDurationDays}d every ${mensCycleLenDays}d)`,
+        startDate: resolvedMenstruationStart.startDate,
+        endDate: yesterdayKey,
+        daysPerCycle: mensDurationDays,
+        cycleLengthDays: mensCycleLenDays,
         createdAt: new Date().toISOString(),
       });
     }
+    if (enablePostpartum && postpartumPeriods.length > 0) {
+      list.push(...postpartumPeriods);
+    }
     return list;
-  }, [exemptions, useRecurringCycle, recurringStart, recurringDaysPerCycle, recurringCycleLen]);
+  }, [
+    enableMenstruationEstimate,
+    resolvedMenstruationStart.startDate,
+    mensPrecision,
+    mensApproxAge,
+    mensDurationDays,
+    mensCycleLenDays,
+    yesterdayKey,
+    enablePostpartum,
+    postpartumPeriods,
+  ]);
+
+  const exemptionBreakdown = useMemo(() => {
+    if (!isValidDateKey(qazaStartDate) || qazaStartDate > yesterdayKey) {
+      return {
+        totalUniqueExemptDays: 0,
+        menstrualDays: 0,
+        postpartumDays: 0,
+        otherDays: 0,
+        overlapDays: 0,
+      };
+    }
+    return countCombinedExemptionBreakdown(
+      qazaStartDate,
+      yesterdayKey,
+      effectiveExemptions,
+      todayKey
+    );
+  }, [qazaStartDate, yesterdayKey, effectiveExemptions, todayKey]);
 
   // Live automatic calculation from selected starting date through yesterday
   const estimationPreview = useMemo(() => {
@@ -279,30 +353,35 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
     setNewRangeEnd('');
   };
 
-  const addIndividualExemption = () => {
-    if (!isValidDateKey(exStart) || !isValidDateKey(exEnd)) return;
-    if (exEnd < exStart) return;
-    const defaultTitle =
-      exCat === 'postpartum'
-        ? 'Postpartum exemption'
-        : exCat === 'menstruation'
-          ? 'Menstruation exemption'
-          : 'Exemption period';
-    setExemptions((prev) => [
-      ...prev,
-      {
-        id: `ex_${Date.now()}`,
-        category: exCat,
-        mode: 'range',
-        label: exLabel.trim() || defaultTitle,
-        startDate: exStart,
-        endDate: exEnd,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
-    setExStart('');
-    setExEnd('');
-    setExLabel('');
+  const savePostpartumPeriod = () => {
+    if (!isValidDateKey(nifasStart) || !isValidDateKey(nifasEnd)) return;
+    if (nifasEnd < nifasStart) return;
+    if (editingNifasId) {
+      setPostpartumPeriods((prev) =>
+        prev.map((p) =>
+          p.id === editingNifasId
+            ? { ...p, startDate: nifasStart, endDate: nifasEnd }
+            : p
+        )
+      );
+      setEditingNifasId(null);
+    } else {
+      setPostpartumPeriods((prev) => [
+        ...prev,
+        {
+          id: `nifas_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          category: 'postpartum',
+          mode: 'range',
+          isEstimated: false,
+          label: `Postpartum bleeding (Nifas)`,
+          startDate: nifasStart,
+          endDate: nifasEnd,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    }
+    setNifasStart('');
+    setNifasEnd('');
   };
 
   const canProceed = () => {
@@ -774,261 +853,488 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                     ))}
                   </div>
 
-                  {/* Adjustments: Previously Completed */}
-                  <div className="journal-card-soft p-4 space-y-4">
+                  {/* Redesigned Historical Exemptions: "Adjust your missed prayer estimate" */}
+                  <div className="journal-card-soft p-4 sm:p-5 space-y-4">
                     <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label htmlFor="onb-pct" className="text-sm font-semibold">
-                          Roughly what percentage did you already pray during this period?
-                        </label>
-                        <span className="font-rounded font-bold text-base text-[var(--accent-primary)]">
-                          {estimatedCompletedPercent}%
-                        </span>
-                      </div>
-                      <input
-                        id="onb-pct"
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={estimatedCompletedPercent}
-                        onChange={(e) => setEstimatedCompletedPercent(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-primary)]"
-                      />
-                      <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                        <span>0% (count all days)</span>
-                        <span>50% prayed</span>
-                        <span>100% prayed</span>
-                      </div>
+                      <h3 className="text-xl font-bold flex items-center gap-2">
+                        <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
+                        Adjust your missed prayer estimate
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        Optionally exclude historical days when prayers were not obligatory. Stored locally on your device, and protected with client-side encryption if you enable optional Google Drive sync.
+                      </p>
                     </div>
 
-                    {/* Specific Date Ranges Completed */}
-                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
-                      <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                        Exclude specific dates you prayed regularly (optional)
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
-                        <DatePickerInput
-                          ariaLabel="Completed period start date"
-                          label="From"
-                          value={newRangeStart}
-                          min={qazaStartDate || undefined}
-                          max={todayKey}
-                          onChange={setNewRangeStart}
-                        />
-                        <DatePickerInput
-                          ariaLabel="Completed period end date"
-                          label="To"
-                          value={newRangeEnd}
-                          min={newRangeStart || qazaStartDate || undefined}
-                          max={todayKey}
-                          onChange={setNewRangeEnd}
-                        />
+                    {/* Toggle 1: Menstruation (disabled by default) */}
+                    <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold">Menstruation</p>
+                          <p className="text-xs text-[var(--text-muted)]">
+                            Automatically estimate historical menstrual days without entering every cycle manually.
+                          </p>
+                        </div>
                         <button
                           type="button"
-                          onClick={addCompletedRange}
-                          className="btn-secondary w-full"
+                          role="switch"
+                          aria-checked={enableMenstruationEstimate}
+                          aria-label="Menstruation historical exemption"
+                          onClick={() => {
+                            const next = !enableMenstruationEstimate;
+                            setEnableMenstruationEstimate(next);
+                            if (next && !mensExactDate && qazaStartDate) {
+                              setMensExactDate(qazaStartDate);
+                              setMensApproxYear(getYearOfDateKey(qazaStartDate));
+                            }
+                          }}
+                          className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                            enableMenstruationEstimate
+                              ? 'bg-[var(--accent-primary)]'
+                              : 'bg-[var(--border-strong)]'
+                          }`}
                         >
-                          <Plus className="w-4 h-4" /> Add Period
+                          <span
+                            className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                              enableMenstruationEstimate ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
                         </button>
                       </div>
-                      {knownRanges.length > 0 && (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {knownRanges.map((r) => (
-                            <span
-                              key={r.id}
-                              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-                            >
-                              {r.startDate} → {r.endDate}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setKnownRanges((prev) => prev.filter((x) => x.id !== r.id))
+
+                      {enableMenstruationEstimate && (
+                        <div className="space-y-3.5 pt-2 border-t border-[var(--border-subtle)]">
+                          <div className="space-y-2">
+                            <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                              First menstrual period
+                            </p>
+                            <div className="inline-flex flex-wrap gap-1.5 rounded-xl bg-[var(--bg-surface-alt)] p-1 border border-[var(--border-subtle)] text-xs">
+                              {(
+                                [
+                                  { id: 'age', label: 'Approximate age' },
+                                  { id: 'month-year', label: 'Month & year' },
+                                  { id: 'exact', label: 'Exact date' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setMensPrecision(opt.id)}
+                                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                                    mensPrecision === opt.id
+                                      ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            {mensPrecision === 'exact' && (
+                              <DatePickerInput
+                                label="Exact first period date"
+                                value={mensExactDate}
+                                min={dateOfBirth || '1920-01-01'}
+                                max={yesterdayKey}
+                                onChange={setMensExactDate}
+                              />
+                            )}
+
+                            {mensPrecision === 'month-year' && (
+                              <div className="grid grid-cols-2 gap-2.5">
+                                <label className="text-xs">
+                                  <span className="block text-[var(--text-muted)] mb-1">Month</span>
+                                  <select
+                                    aria-label="First period approximate month"
+                                    value={mensApproxMonth}
+                                    onChange={(e) => setMensApproxMonth(Number(e.target.value))}
+                                    className="journal-input !min-h-[42px] text-sm"
+                                  >
+                                    {[
+                                      'January', 'February', 'March', 'April', 'May', 'June',
+                                      'July', 'August', 'September', 'October', 'November', 'December',
+                                    ].map((mName, idx) => (
+                                      <option key={mName} value={idx + 1}>
+                                        {mName}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="text-xs">
+                                  <span className="block text-[var(--text-muted)] mb-1">Year</span>
+                                  <select
+                                    aria-label="First period approximate year"
+                                    value={mensApproxYear}
+                                    onChange={(e) => setMensApproxYear(Number(e.target.value))}
+                                    className="journal-input !min-h-[42px] text-sm"
+                                  >
+                                    {Array.from(
+                                      {
+                                        length: Math.max(
+                                          1,
+                                          getYearOfDateKey(yesterdayKey) -
+                                            (isValidDateKey(dateOfBirth)
+                                              ? getYearOfDateKey(dateOfBirth) + 7
+                                              : 1940) +
+                                            1
+                                        ),
+                                      },
+                                      (_, i) => getYearOfDateKey(yesterdayKey) - i
+                                    ).map((yr) => (
+                                      <option key={yr} value={yr}>
+                                        {yr}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                            )}
+
+                            {mensPrecision === 'age' && (
+                              <label className="block text-xs max-w-[200px]">
+                                <span className="block text-[var(--text-muted)] mb-1">
+                                  Approximate age (years)
+                                </span>
+                                <input
+                                  type="number"
+                                  aria-label="Approximate age at first menstrual period"
+                                  min={7}
+                                  max={60}
+                                  value={mensApproxAge}
+                                  onChange={(e) =>
+                                    setMensApproxAge(
+                                      Math.max(7, Math.min(60, Number(e.target.value) || 12))
+                                    )
+                                  }
+                                  className="journal-input !min-h-[42px] text-sm"
+                                />
+                              </label>
+                            )}
+
+                            {resolvedMenstruationStart.disclosure && (
+                              <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--accent-soft)]/50 rounded-xl px-3 py-2 flex items-start gap-2">
+                                <Info className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5" />
+                                <span>{resolvedMenstruationStart.disclosure}</span>
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label className="text-xs">
+                              <span className="block text-[var(--text-primary)] font-medium mb-1">
+                                Average menstrual bleeding duration (days)
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={15}
+                                value={mensDurationDays}
+                                onChange={(e) =>
+                                  setMensDurationDays(
+                                    Math.max(1, Math.min(15, Number(e.target.value) || 6))
+                                  )
                                 }
-                                aria-label="Remove completed period"
-                                className="text-[var(--text-muted)] hover:text-[var(--status-missed)] cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </span>
-                          ))}
+                                className="journal-input !min-h-[42px] text-sm"
+                              />
+                            </label>
+                            <label className="text-xs">
+                              <span className="block text-[var(--text-primary)] font-medium mb-1">
+                                Average menstrual cycle length (days)
+                              </span>
+                              <input
+                                type="number"
+                                min={20}
+                                max={45}
+                                value={mensCycleLenDays}
+                                onChange={(e) =>
+                                  setMensCycleLenDays(
+                                    Math.max(20, Math.min(45, Number(e.target.value) || 28))
+                                  )
+                                }
+                                className="journal-input !min-h-[42px] text-sm"
+                              />
+                            </label>
+                          </div>
+
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Estimated historical menstrual days: <strong>{exemptionBreakdown.menstrualDays.toLocaleString()}</strong>. Historical estimates do not create future exemptions — ongoing menstruation is tracked with the daily toggle.
+                          </p>
                         </div>
                       )}
                     </div>
 
-                    {/* Previously Made-Up Qaza Counts */}
-                    <div className="pt-3 border-t border-[var(--border-subtle)]">
-                      <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
-                        Qaza prayers you already made up before today (optional)
-                      </p>
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        {PRAYER_TYPES.map((p) => (
-                          <label key={p} className="text-xs">
-                            <span className="block text-[var(--text-muted)] mb-1">
-                              {PRAYER_LABELS[p]}
-                            </span>
-                            <input
-                              type="number"
-                              min={0}
-                              value={knownCounts[p]}
-                              onChange={(e) =>
-                                setKnownCounts((prev) => ({
-                                  ...prev,
-                                  [p]: Math.max(0, Number(e.target.value) || 0),
-                                }))
-                              }
-                              className="journal-input !min-h-[42px] text-sm"
-                            />
-                          </label>
-                        ))}
+                    {/* Toggle 2: Postpartum bleeding (Nifas) (disabled by default) */}
+                    <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold">Postpartum bleeding (Nifas)</p>
+                          <p className="text-xs text-[var(--text-muted)]">
+                            Enter your actual applicable postpartum start and end dates (no fixed duration assumed).
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enablePostpartum}
+                          aria-label="Postpartum bleeding (Nifas) exemption"
+                          onClick={() => setEnablePostpartum((v) => !v)}
+                          className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                            enablePostpartum
+                              ? 'bg-[var(--accent-primary)]'
+                              : 'bg-[var(--border-strong)]'
+                          }`}
+                        >
+                          <span
+                            className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                              enablePostpartum ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
                       </div>
+
+                      {enablePostpartum && (
+                        <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <DatePickerInput
+                              label="Start date"
+                              value={nifasStart}
+                              min={qazaStartDate || undefined}
+                              max={yesterdayKey}
+                              onChange={setNifasStart}
+                            />
+                            <DatePickerInput
+                              label="End date"
+                              value={nifasEnd}
+                              min={nifasStart || qazaStartDate || undefined}
+                              max={yesterdayKey}
+                              onChange={setNifasEnd}
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={savePostpartumPeriod}
+                              disabled={!isValidDateKey(nifasStart) || !isValidDateKey(nifasEnd) || nifasEnd < nifasStart}
+                              className="btn-secondary text-xs"
+                            >
+                              <Plus className="w-4 h-4" />
+                              {editingNifasId
+                                ? 'Save postpartum period'
+                                : postpartumPeriods.length > 0
+                                  ? 'Add another postpartum period'
+                                  : 'Add postpartum period'}
+                            </button>
+                            {editingNifasId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingNifasId(null);
+                                  setNifasStart('');
+                                  setNifasEnd('');
+                                }}
+                                className="btn-ghost text-xs"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                          </div>
+
+                          {postpartumPeriods.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              {postpartumPeriods.map((p, idx) => (
+                                <div
+                                  key={p.id}
+                                  className="rounded-xl bg-[var(--bg-surface-alt)] border border-[var(--border-subtle)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div>
+                                    <span className="font-semibold">
+                                      Postpartum #{idx + 1}
+                                    </span>{' '}
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold">
+                                      Confirmed
+                                    </span>
+                                    <p className="text-[var(--text-secondary)] mt-0.5">
+                                      {formatDayMonthYear(p.startDate)} → {formatDayMonthYear(p.endDate || p.startDate)}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingNifasId(p.id);
+                                        setNifasStart(p.startDate);
+                                        setNifasEnd(p.endDate || p.startDate);
+                                      }}
+                                      aria-label={`Edit postpartum period ${idx + 1}`}
+                                      className="btn-ghost !min-h-[32px] !px-2 text-xs"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" /> Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPostpartumPeriods((prev) =>
+                                          prev.filter((x) => x.id !== p.id)
+                                        )
+                                      }
+                                      aria-label={`Remove postpartum period ${idx + 1}`}
+                                      className="btn-ghost !min-h-[32px] !px-2 text-[var(--status-missed)] text-xs"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
 
-                  {/* Exemption Periods (All Date Pickers Fixed with DatePickerInput!) */}
-                  <div className="journal-card-soft p-4 space-y-3.5">
-                    <div>
-                      <p className="text-sm font-semibold flex items-center gap-1.5">
-                        <HeartHandshake className="w-4 h-4 text-[var(--accent-primary)]" />
-                        Exempt Days (Menstruation, Postpartum, or Other — 100% Local)
-                      </p>
-                      <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        Exempt days are excluded from missed prayers and stored strictly on your device.
-                      </p>
-                    </div>
-
-                    <label className="flex items-center gap-2.5 text-sm cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={useRecurringCycle}
-                        onChange={(e) => {
-                          setUseRecurringCycle(e.target.checked);
-                          if (e.target.checked && !recurringStart && qazaStartDate) {
-                            setRecurringStart(qazaStartDate);
-                          }
-                        }}
-                        className="w-4 h-4 accent-[var(--accent-primary)]"
-                      />
-                      <span>Include average recurring monthly menstruation days</span>
-                    </label>
-
-                    {useRecurringCycle && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pl-2 sm:pl-6">
-                        <DatePickerInput
-                          label="Starting from"
-                          value={recurringStart}
-                          max={todayKey}
-                          onChange={setRecurringStart}
-                        />
-                        <label className="text-xs">
-                          <span className="block text-[var(--text-muted)] mb-1.5">Days per cycle</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={15}
-                            value={recurringDaysPerCycle}
-                            onChange={(e) =>
-                              setRecurringDaysPerCycle(
-                                Math.max(1, Math.min(15, Number(e.target.value) || 6))
-                              )
-                            }
-                            className="journal-input"
-                          />
-                        </label>
-                        <label className="text-xs">
-                          <span className="block text-[var(--text-muted)] mb-1.5">Cycle length (days)</span>
-                          <input
-                            type="number"
-                            min={20}
-                            max={45}
-                            value={recurringCycleLen}
-                            onChange={(e) =>
-                              setRecurringCycleLen(
-                                Math.max(20, Math.min(45, Number(e.target.value) || 28))
-                              )
-                            }
-                            className="journal-input"
-                          />
-                        </label>
+                    {/* Combined Unique Exempt Days Disclosure (No Double Counting!) */}
+                    {exemptionBreakdown.totalUniqueExemptDays > 0 && (
+                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+                        Combined unique exempt days excluded:{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {exemptionBreakdown.totalUniqueExemptDays.toLocaleString()} days
+                        </strong>{' '}
+                        ({(exemptionBreakdown.totalUniqueExemptDays * 5).toLocaleString()} prayers)
+                        {exemptionBreakdown.overlapDays > 0 && (
+                          <span>
+                            {' '}— including {exemptionBreakdown.overlapDays.toLocaleString()} overlapping day
+                            {exemptionBreakdown.overlapDays === 1 ? '' : 's'} counted once.
+                          </span>
+                        )}
                       </div>
                     )}
+                  </div>
 
-                    {/* Individual Exemption Range — spacious 2x2 grid so calendar pickers always open cleanly */}
-                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
-                      <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                        Add a specific exemption period (e.g., postpartum or individual dates)
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className="text-xs">
-                          <span className="block text-[var(--text-primary)] font-medium mb-1.5">Type</span>
-                          <select
-                            aria-label="Exemption category"
-                            value={exCat}
-                            onChange={(e) => setExCat(e.target.value as ExemptionCategory)}
-                            className="journal-input"
-                          >
-                            <option value="menstruation">Menstruation</option>
-                            <option value="postpartum">Postpartum</option>
-                            <option value="other">Other</option>
-                          </select>
-                        </label>
-                        <label className="text-xs">
-                          <span className="block text-[var(--text-primary)] font-medium mb-1.5">
-                            Label (optional)
-                          </span>
-                          <input
-                            type="text"
-                            placeholder="e.g., Postpartum 2023"
-                            value={exLabel}
-                            onChange={(e) => setExLabel(e.target.value)}
-                            className="journal-input"
-                          />
-                        </label>
-                        <DatePickerInput
-                          label="Exemption Start Date"
-                          value={exStart}
-                          max={todayKey}
-                          onChange={setExStart}
-                        />
-                        <DatePickerInput
-                          label="Exemption End Date"
-                          value={exEnd}
-                          min={exStart || undefined}
-                          max={todayKey}
-                          onChange={setExEnd}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={addIndividualExemption}
-                        className="btn-secondary"
-                      >
-                        <Plus className="w-4 h-4" /> Add Exemption Period
-                      </button>
-
-                      {exemptions.length > 0 && (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {exemptions.map((ex) => (
-                            <span
-                              key={ex.id}
-                              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-                            >
-                              {ex.label}: {ex.startDate} → {ex.endDate}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExemptions((prev) => prev.filter((x) => x.id !== ex.id))
-                                }
-                                aria-label="Remove exemption"
-                                className="text-[var(--text-muted)] hover:text-[var(--status-missed)] cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </span>
-                          ))}
-                        </div>
+                  {/* Advanced Historical Completion Adjustments (hidden unless requested!) */}
+                  <div className="journal-card-soft p-4 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedAdjustments((v) => !v)}
+                      aria-expanded={showAdvancedAdjustments}
+                      className="w-full flex items-center justify-between text-xs sm:text-sm font-semibold text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      <span>Advanced historical adjustments (previously completed prayers — optional)</span>
+                      {showAdvancedAdjustments ? (
+                        <ChevronUp className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 shrink-0" />
                       )}
-                    </div>
+                    </button>
+
+                    {showAdvancedAdjustments && (
+                      <div className="space-y-4 pt-3 border-t border-[var(--border-subtle)]">
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label htmlFor="onb-pct" className="text-sm font-semibold">
+                              Roughly what percentage did you already pray during this period?
+                            </label>
+                            <span className="font-rounded font-bold text-base text-[var(--accent-primary)]">
+                              {estimatedCompletedPercent}%
+                            </span>
+                          </div>
+                          <input
+                            id="onb-pct"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={estimatedCompletedPercent}
+                            onChange={(e) => setEstimatedCompletedPercent(Number(e.target.value))}
+                            className="w-full accent-[var(--accent-primary)]"
+                          />
+                          <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                            <span>0% (count all days)</span>
+                            <span>50% prayed</span>
+                            <span>100% prayed</span>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+                          <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                            Exclude specific dates you prayed regularly (optional)
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                            <DatePickerInput
+                              ariaLabel="Completed period start date"
+                              label="From"
+                              value={newRangeStart}
+                              min={qazaStartDate || undefined}
+                              max={todayKey}
+                              onChange={setNewRangeStart}
+                            />
+                            <DatePickerInput
+                              ariaLabel="Completed period end date"
+                              label="To"
+                              value={newRangeEnd}
+                              min={newRangeStart || qazaStartDate || undefined}
+                              max={todayKey}
+                              onChange={setNewRangeEnd}
+                            />
+                            <button
+                              type="button"
+                              onClick={addCompletedRange}
+                              className="btn-secondary w-full"
+                            >
+                              <Plus className="w-4 h-4" /> Add Period
+                            </button>
+                          </div>
+                          {knownRanges.length > 0 && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {knownRanges.map((r) => (
+                                <span
+                                  key={r.id}
+                                  className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                                >
+                                  {formatDayMonthYear(r.startDate)} → {formatDayMonthYear(r.endDate)}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setKnownRanges((prev) => prev.filter((x) => x.id !== r.id))
+                                    }
+                                    aria-label="Remove completed period"
+                                    className="text-[var(--text-muted)] hover:text-[var(--status-missed)] cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pt-3 border-t border-[var(--border-subtle)]">
+                          <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
+                            Qaza prayers you already made up before today (optional)
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                            {PRAYER_TYPES.map((p) => (
+                              <label key={p} className="text-xs">
+                                <span className="block text-[var(--text-muted)] mb-1">
+                                  {PRAYER_LABELS[p]}
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={knownCounts[p]}
+                                  onChange={(e) =>
+                                    setKnownCounts((prev) => ({
+                                      ...prev,
+                                      [p]: Math.max(0, Number(e.target.value) || 0),
+                                    }))
+                                  }
+                                  className="journal-input !min-h-[42px] text-sm"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Explicit Confirmation */}

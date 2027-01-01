@@ -97,7 +97,8 @@ export function buildHistoricalMonths(input: HistoricalEstimationInput): {
       }
 
       if (dateKey === todayKey) {
-        const exemptToday = isDateExempt(dateKey, input.exemptions);
+        // Historical estimates NEVER auto-exempt today or future days!
+        const exemptToday = isDateExempt(dateKey, input.exemptions, todayKey);
         for (let p = 0; p < 5; p++) {
           chars[baseSlot + p] = exemptToday ? 'x' : 'p';
         }
@@ -107,7 +108,7 @@ export function buildHistoricalMonths(input: HistoricalEstimationInput): {
       // Historical day: startKey <= dateKey < todayKey
       totalHistoricalDays += 1;
 
-      if (isDateExempt(dateKey, input.exemptions)) {
+      if (isDateExempt(dateKey, input.exemptions, todayKey)) {
         exemptDays += 1;
         for (let p = 0; p < 5; p++) {
           chars[baseSlot + p] = 'x';

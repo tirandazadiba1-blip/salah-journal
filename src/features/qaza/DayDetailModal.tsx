@@ -7,7 +7,8 @@ import {
   type PrayerType,
   type SlotCode,
 } from '../../domain/types';
-import { useMonthRecord } from '../../hooks/useJournalData';
+import { useExemptions, useMonthRecord } from '../../hooks/useJournalData';
+import { classifyDateExemption } from '../../services/exemptionsEngine';
 import { setHistoricalSlotStatus } from '../../services/journalService';
 import { getDaySlotCodes } from '../../services/monthSlots';
 import { useAppStore } from '../../state/useAppStore';
@@ -40,10 +41,13 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   onClose,
 }) => {
   const monthRec = useMonthRecord(dateKey ? getMonthKeyFromDateKey(dateKey) : null);
+  const exemptions = useExemptions();
   const { enqueueCelebrations, pushToast } = useAppStore();
   const todayKey = getTodayDateKey();
 
   if (!dateKey) return null;
+
+  const exemptionSource = classifyDateExemption(dateKey, exemptions, todayKey);
 
   const dayNum = getDayOfDateKey(dateKey);
   const codes: Record<PrayerType, SlotCode> = monthRec
@@ -103,6 +107,19 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
               <h2 id="day-detail-title" className="text-2xl sm:text-3xl font-bold mt-0.5">
                 {formatReadableDate(dateKey)}
               </h2>
+              {exemptionSource && (
+                <span
+                  className={`inline-block mt-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                    exemptionSource === 'estimated'
+                      ? 'bg-[var(--accent-warm-soft)] text-[var(--accent-warm)]'
+                      : 'bg-[var(--status-exempt-soft)] text-[var(--status-exempt)]'
+                  }`}
+                >
+                  {exemptionSource === 'estimated'
+                    ? 'Estimated historical menstrual exemption — adjust any prayer below'
+                    : 'Confirmed user-entered exemption'}
+                </span>
+              )}
             </div>
             <button
               type="button"
