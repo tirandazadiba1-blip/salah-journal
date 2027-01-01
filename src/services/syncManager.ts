@@ -144,10 +144,7 @@ export async function saveSyncMetadataState(
 }
 
 export async function getConfiguredGoogleClientId(): Promise<string> {
-  const envId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim();
-  if (envId) return envId;
-  const meta = await getSyncMetadataState();
-  return meta.customClientId.trim();
+  return ((import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? '').trim();
 }
 
 export async function recordSyncDeletion(

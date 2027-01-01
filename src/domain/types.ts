@@ -36,10 +36,29 @@ export type PrayerCounts = Record<PrayerType, number>;
 
 export type QazaStartOption = 'age7' | 'age10' | 'custom';
 
+export type UserGender = 'female' | 'male' | 'prefer-not-to-say';
+
+export interface TrackingModules {
+  dailySalah: boolean;
+  qaza: boolean;
+  adhkar: boolean;
+  quran: boolean;
+}
+
+export const DEFAULT_TRACKING_MODULES: TrackingModules = {
+  dailySalah: true,
+  qaza: true,
+  adhkar: true,
+  quran: true,
+};
+
 export interface UserProfile {
   id: 'primary';
   name: string;
-  dateOfBirth: string; // YYYY-MM-DD
+  dateOfBirth: string; // YYYY-MM-DD (optional '' when Qaza is disabled)
+  gender: UserGender;
+  exemptionTrackingEnabled: boolean;
+  enabledModules: TrackingModules;
   qazaStartOption: QazaStartOption;
   qazaStartDate: string; // YYYY-MM-DD
   trackingStartDate: string; // YYYY-MM-DD

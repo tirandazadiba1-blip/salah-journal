@@ -13,16 +13,44 @@ export const StickerCollectionPage: React.FC = () => {
   const [filter, setFilter] = useState<FilterTab>('all');
 
   const theme = profile?.theme ?? 'matcha';
+  const enabledModules = profile?.enabledModules ?? {
+    dailySalah: true,
+    qaza: true,
+    adhkar: true,
+    quran: true,
+  };
+
+  // Show only achievement categories matching enabled modules (always preserving already-unlocked stickers!)
+  const relevantAchievements = useMemo(() => {
+    return achievementProgress.filter((a) => {
+      if (a.unlocked) return true;
+      switch (a.definition.category) {
+        case 'qaza-milestone':
+        case 'chapter-completion':
+          return enabledModules.qaza;
+        case 'daily-consistency':
+          return enabledModules.dailySalah;
+        case 'adhkar-dhikr':
+          return enabledModules.adhkar;
+        case 'quran':
+          return enabledModules.quran;
+        case 'xp':
+        default:
+          return true;
+      }
+    });
+  }, [achievementProgress, enabledModules]);
+
   const unlockedCount = useMemo(
-    () => achievementProgress.filter((a) => a.unlocked).length,
-    [achievementProgress]
+    () => relevantAchievements.filter((a) => a.unlocked).length,
+    [relevantAchievements]
   );
 
   const filtered = useMemo(() => {
-    if (filter === 'unlocked') return achievementProgress.filter((a) => a.unlocked);
-    if (filter === 'locked') return achievementProgress.filter((a) => !a.unlocked);
-    return achievementProgress;
-  }, [achievementProgress, filter]);
+    if (filter === 'unlocked') return relevantAchievements.filter((a) => a.unlocked);
+    if (filter === 'locked') return relevantAchievements.filter((a) => !a.unlocked);
+    return relevantAchievements;
+  }, [relevantAchievements, filter]);
 
   return (
     <div className="space-y-6">
@@ -51,7 +79,7 @@ export const StickerCollectionPage: React.FC = () => {
               Collected
             </p>
             <p className="font-rounded text-2xl font-bold text-[var(--accent-primary)]">
-              {unlockedCount} / {achievementProgress.length}
+              {unlockedCount} / {relevantAchievements.length}
             </p>
           </div>
         </div>
@@ -61,11 +89,11 @@ export const StickerCollectionPage: React.FC = () => {
       <div className="flex items-center gap-2">
         {(
           [
-            { id: 'all', label: `All Stickers (${achievementProgress.length})` },
+            { id: 'all', label: `All Stickers (${relevantAchievements.length})` },
             { id: 'unlocked', label: `Unlocked (${unlockedCount})` },
             {
               id: 'locked',
-              label: `In Progress (${achievementProgress.length - unlockedCount})`,
+              label: `In Progress (${relevantAchievements.length - unlockedCount})`,
             },
           ] as const
         ).map((tab) => (

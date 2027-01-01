@@ -18,7 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { ThemeId } from '../../domain/types';
+import {
+  DEFAULT_TRACKING_MODULES,
+  type ThemeId,
+  type TrackingModules,
+} from '../../domain/types';
 import { getAchievementById } from '../../services/achievementEngine';
 import { markAchievementsSeen } from '../../services/journalService';
 import {
@@ -33,28 +37,39 @@ import { ThemeCornerMotif, ThemeMiniBadgeIcon } from '../artwork/ThemeDecoration
 interface AppShellProps {
   theme: ThemeId;
   userName: string;
+  enabledModules?: TrackingModules;
   highContrast?: boolean;
   reducedMotion?: boolean;
   onUpdatePwa?: () => void;
 }
 
-const SIDEBAR_NAV_ITEMS = [
+const SIDEBAR_NAV_ITEMS: Array<{
+  to: string;
+  label: string;
+  icon: typeof Home;
+  moduleKey?: keyof TrackingModules;
+}> = [
   { to: '/', label: 'Home', icon: Home },
-  { to: '/salah', label: 'Salah', icon: CalendarCheck2 },
-  { to: '/qaza', label: 'Qaza Journal', icon: BookOpen },
-  { to: '/adhkar', label: 'Adhkar & Dhikr', icon: BookMarked },
-  { to: '/quran', label: 'Quran', icon: BookOpenText },
+  { to: '/salah', label: 'Salah', icon: CalendarCheck2, moduleKey: 'dailySalah' },
+  { to: '/qaza', label: 'Qaza Journal', icon: BookOpen, moduleKey: 'qaza' },
+  { to: '/adhkar', label: 'Adhkar & Dhikr', icon: BookMarked, moduleKey: 'adhkar' },
+  { to: '/quran', label: 'Quran', icon: BookOpenText, moduleKey: 'quran' },
   { to: '/achievements', label: 'Achievements', icon: Award },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
-// Clean, uncluttered 5-tab mobile bottom bar (Achievements & Settings live neatly in mobile top bar!)
-const MOBILE_BOTTOM_NAV = [
+// Clean, uncluttered mobile bottom bar dynamically filtered to enabled tracking features
+const MOBILE_BOTTOM_NAV: Array<{
+  to: string;
+  label: string;
+  icon: typeof Home;
+  moduleKey?: keyof TrackingModules;
+}> = [
   { to: '/', label: 'Home', icon: Home },
-  { to: '/salah', label: 'Salah', icon: CalendarCheck2 },
-  { to: '/qaza', label: 'Qaza', icon: BookOpen },
-  { to: '/adhkar', label: 'Adhkar', icon: BookMarked },
-  { to: '/quran', label: 'Quran', icon: BookOpenText },
+  { to: '/salah', label: 'Salah', icon: CalendarCheck2, moduleKey: 'dailySalah' },
+  { to: '/qaza', label: 'Qaza', icon: BookOpen, moduleKey: 'qaza' },
+  { to: '/adhkar', label: 'Adhkar', icon: BookMarked, moduleKey: 'adhkar' },
+  { to: '/quran', label: 'Quran', icon: BookOpenText, moduleKey: 'quran' },
 ];
 
 const SYNC_STATUS_LABEL: Record<SyncUiStatus, string> = {
@@ -69,10 +84,17 @@ const SYNC_STATUS_LABEL: Record<SyncUiStatus, string> = {
 export const AppShell: React.FC<AppShellProps> = ({
   theme,
   userName,
+  enabledModules = DEFAULT_TRACKING_MODULES,
   highContrast = false,
   reducedMotion = false,
   onUpdatePwa,
 }) => {
+  const visibleSidebarItems = SIDEBAR_NAV_ITEMS.filter(
+    (item) => !item.moduleKey || enabledModules[item.moduleKey]
+  );
+  const visibleMobileItems = MOBILE_BOTTOM_NAV.filter(
+    (item) => !item.moduleKey || enabledModules[item.moduleKey]
+  );
   const location = useLocation();
   const {
     sidebarCollapsed,
@@ -158,7 +180,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {SIDEBAR_NAV_ITEMS.map((item) => {
+          {visibleSidebarItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -292,8 +314,11 @@ export const AppShell: React.FC<AppShellProps> = ({
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] safe-bottom"
       >
-        <div className="grid grid-cols-5 gap-1 px-2 py-1.5">
-          {MOBILE_BOTTOM_NAV.map((item) => {
+        <div
+          className="grid gap-1 px-2 py-1.5"
+          style={{ gridTemplateColumns: `repeat(${Math.max(1, visibleMobileItems.length)}, minmax(0, 1fr))` }}
+        >
+          {visibleMobileItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

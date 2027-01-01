@@ -28,11 +28,14 @@ import {
   User,
 } from 'lucide-react';
 import { APP_VERSION, CURRENT_SCHEMA_VERSION } from '../../db/database';
-import type {
-  ExemptionCategory,
-  ExemptionStartPrecision,
-  QazaStartOption,
-  ThemeId,
+import {
+  DEFAULT_TRACKING_MODULES,
+  type ExemptionCategory,
+  type ExemptionStartPrecision,
+  type QazaStartOption,
+  type ThemeId,
+  type TrackingModules,
+  type UserGender,
 } from '../../domain/types';
 import {
   useAllPrayerMonths,
@@ -65,7 +68,6 @@ import {
   getSyncMetadataState,
   hasUnlockedPassphrase,
   runGoogleDriveSync,
-  saveSyncMetadataState,
   subscribeSyncStatus,
   type SyncMetadataState,
   type SyncUiStatus,
@@ -141,13 +143,11 @@ export const SettingsPage: React.FC = () => {
   const [advStart, setAdvStart] = useState('');
   const [advEnd, setAdvEnd] = useState('');
 
-  // Google Account & Encrypted Drive Sync state
+  // Google Account Sync state
   const [syncMeta, setSyncMeta] = useState<SyncMetadataState | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncUiStatus>('saved-locally');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [passphraseInput, setPassphraseInput] = useState('');
-  const [clientIdInput, setClientIdInput] = useState('');
-  const [envHasClientId, setEnvHasClientId] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [accountSwitchPending, setAccountSwitchPending] = useState<{
     newEmail: string;
@@ -169,10 +169,7 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     void getSyncMetadataState().then((m) => {
       setSyncMeta(m);
-      setClientIdInput(m.customClientId);
     });
-    const envId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim();
-    setEnvHasClientId(Boolean(envId));
     const unsub = subscribeSyncStatus((st, err) => {
       setSyncStatus(st);
       setSyncError(err ?? null);
@@ -240,9 +237,55 @@ export const SettingsPage: React.FC = () => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !isValidDateKey(dob)) return;
+    if (!name.trim()) return;
+    if (dob && !isValidDateKey(dob)) return;
     await updateProfileFields({ name: name.trim(), dateOfBirth: dob });
     pushToast({ title: 'Profile updated', description: 'Saved automatically.' });
+  };
+
+  const enabledModules: TrackingModules = profile.enabledModules ?? {
+    ...DEFAULT_TRACKING_MODULES,
+  };
+
+  const handleToggleModule = async (key: keyof TrackingModules) => {
+    const nextModules: TrackingModules = {
+      ...enabledModules,
+      [key]: !enabledModules[key],
+    };
+    const anyOn =
+      nextModules.dailySalah ||
+      nextModules.qaza ||
+      nextModules.adhkar ||
+      nextModules.quran;
+    if (!anyOn) {
+      pushToast({
+        title: 'Keep at least one feature enabled',
+        description: 'At least one tracking feature must stay active.',
+        tone: 'warning',
+      });
+      return;
+    }
+    await updateProfileFields({ enabledModules: nextModules });
+    pushToast({
+      title: nextModules[key] ? 'Feature enabled' : 'Feature hidden',
+      description: nextModules[key]
+        ? 'Your existing progress has been restored.'
+        : 'Hidden from your dashboard without deleting any saved history.',
+    });
+  };
+
+  const handleChangeGender = async (nextGender: UserGender) => {
+    const nextExemptions =
+      nextGender === 'female'
+        ? true
+        : nextGender === 'male'
+          ? false
+          : profile.exemptionTrackingEnabled;
+    await updateProfileFields({
+      gender: nextGender,
+      exemptionTrackingEnabled: nextExemptions,
+    });
+    pushToast({ title: 'Preferences updated', description: 'Saved automatically.' });
   };
 
   const handleThemeChange = async (theme: ThemeId) => {
@@ -393,13 +436,10 @@ export const SettingsPage: React.FC = () => {
     setSyncBusy(true);
     setSyncError(null);
     try {
-      if (!envHasClientId && clientIdInput.trim()) {
-        await saveSyncMetadataState({ customClientId: clientIdInput.trim() });
-      }
       const cid = await getConfiguredGoogleClientId();
       if (!cid) {
         setSyncError(
-          'Enter your Google OAuth Web Client ID below (from Google Cloud Console) before connecting.'
+          'Google Sign-In is not available right now. Your progress remains safely saved on this device.'
         );
         return;
       }
@@ -415,11 +455,11 @@ export const SettingsPage: React.FC = () => {
       pushToast({
         title: `Connected ${res.account.email}`,
         description: res.remoteBackupExists
-          ? 'Existing Salah Journal folder found. Enter your passphrase and tap Sync Now.'
-          : 'Private Salah Journal folder ready. Set a passphrase and tap Sync Now.',
+          ? 'Existing backup found. Enter your recovery passphrase and tap Sync now.'
+          : 'Set a recovery passphrase and tap Sync now to keep your journal backed up.',
       });
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } catch {
+      setSyncError('We could not connect your Google account right now. Please try again later.');
     } finally {
       setSyncBusy(false);
     }
@@ -526,12 +566,12 @@ export const SettingsPage: React.FC = () => {
         </p>
       </div>
 
-      {/* 1. Account & Optional Encrypted Google Drive Synchronization */}
+      {/* 1. Simplified Google Account Sync */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cloud className="w-5 h-5 text-[var(--accent-primary)]" />
-            <h2 className="text-2xl font-bold">Google Drive Sync (Optional)</h2>
+            <h2 className="text-2xl font-bold">Google Account Sync</h2>
           </div>
           <span className={`text-xs font-semibold px-3 py-1 rounded-full ${badge.tone}`}>
             {badge.label}
@@ -539,57 +579,39 @@ export const SettingsPage: React.FC = () => {
         </div>
 
         <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-          Sync your journal privately across Android, iPhone, iPad, and desktop using your own personal Google Drive folder (<code>Salah Journal</code>) with restricted <code>drive.file</code> access and client-side AES-256-GCM encryption.
+          Connect your Google account to keep your progress safe and access it on other devices.
         </p>
-
-        {!envHasClientId && (
-          <div className="journal-card-soft p-3.5 space-y-2">
-            <label htmlFor="google-client-id" className="block text-xs font-semibold">
-              Google OAuth Web Client ID
-            </label>
-            <input
-              id="google-client-id"
-              type="text"
-              value={clientIdInput}
-              onChange={(e) => setClientIdInput(e.target.value)}
-              placeholder="Paste your OAuth 2.0 Web Client ID (e.g. 123456-abc.apps.googleusercontent.com)"
-              className="journal-input !min-h-[40px] text-xs"
-            />
-          </div>
-        )}
 
         {syncMeta?.account ? (
           <div className="space-y-3.5">
             <div className="journal-card-soft p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
+                <p className="text-[11px] text-[var(--text-muted)]">Connected account</p>
                 <p className="font-semibold text-sm">{syncMeta.account.email}</p>
-                <p className="text-[var(--text-muted)]">
-                  Last synced:{' '}
-                  <strong>
-                    {syncMeta.lastSyncedAt
-                      ? `${formatShortDate(syncMeta.lastSyncedAt.slice(0, 10))} at ${syncMeta.lastSyncedAt.slice(11, 16)} UTC`
-                      : 'Not yet synced'}
-                  </strong>
+              </div>
+              <div className="sm:text-right">
+                <p className="text-[11px] text-[var(--text-muted)]">Last synced</p>
+                <p className="font-semibold text-xs">
+                  {syncMeta.lastSyncedAt
+                    ? `${formatShortDate(syncMeta.lastSyncedAt.slice(0, 10))} at ${syncMeta.lastSyncedAt.slice(11, 16)}`
+                    : 'Not yet synced'}
                 </p>
               </div>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                Folder: <strong>Salah Journal</strong> (private)
-              </span>
             </div>
 
-            {/* Passphrase Unlock / Setup */}
-            <div className="journal-card-soft p-3.5 space-y-2.5">
+            {/* Simple Recovery Passphrase */}
+            <div className="journal-card-soft p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="sync-passphrase" className="text-xs font-semibold flex items-center gap-1.5">
                   <KeyRound className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                  Encryption Passphrase ({hasUnlockedPassphrase() ? 'Unlocked on this device' : 'Required to sync'})
+                  Recovery Passphrase ({hasUnlockedPassphrase() ? 'Unlocked' : 'Needed to sync'})
                 </label>
                 <button
                   type="button"
                   onClick={() => setPassphraseInput(generateRecoveryPassphrase())}
                   className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  Generate Recovery Key
+                  Suggest passphrase
                 </button>
               </div>
               <input
@@ -597,7 +619,7 @@ export const SettingsPage: React.FC = () => {
                 type="password"
                 value={passphraseInput}
                 onChange={(e) => setPassphraseInput(e.target.value)}
-                placeholder="Enter your secret passphrase (min 6 chars) — use the same passphrase on your other devices"
+                placeholder="Enter a secret passphrase to protect your synced journal"
                 className="journal-input !min-h-[40px] text-xs"
               />
             </div>
@@ -610,33 +632,15 @@ export const SettingsPage: React.FC = () => {
                 className="btn-primary"
               >
                 <RefreshCw className={`w-4 h-4 ${syncBusy ? 'animate-spin' : ''}`} />
-                Sync Now
+                Sync now
               </button>
-              {syncStatus === 'reconnect-required' && (
-                <button
-                  type="button"
-                  disabled={syncBusy}
-                  onClick={handleConnectGoogle}
-                  className="btn-secondary"
-                >
-                  Reconnect Google
-                </button>
-              )}
               <button
                 type="button"
                 disabled={syncBusy}
                 onClick={() => void handleDisconnect(false)}
                 className="btn-ghost"
               >
-                <CloudOff className="w-4 h-4" /> Disconnect Google Drive
-              </button>
-              <button
-                type="button"
-                disabled={syncBusy}
-                onClick={() => void handleDisconnect(true)}
-                className="btn-ghost text-[var(--status-missed)]"
-              >
-                <Trash2 className="w-4 h-4" /> Delete Cloud Backup
+                <CloudOff className="w-4 h-4" /> Disconnect
               </button>
             </div>
           </div>
@@ -649,16 +653,13 @@ export const SettingsPage: React.FC = () => {
               className="btn-primary"
             >
               <Cloud className="w-4 h-4" />
-              {syncBusy ? 'Connecting…' : 'Connect Google Drive'}
+              {syncBusy ? 'Connecting…' : 'Connect Google'}
             </button>
-            <span className="text-xs text-[var(--text-muted)]">
-              Completely optional — Salah Journal works 100% offline without an account.
-            </span>
           </div>
         )}
 
         {syncError && (
-          <p className="text-xs text-[var(--status-missed)] bg-[var(--status-missed-soft)] rounded-xl px-3 py-2">
+          <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-surface-alt)] border border-[var(--border-subtle)] rounded-xl px-3 py-2">
             {syncError}
           </p>
         )}
@@ -669,7 +670,7 @@ export const SettingsPage: React.FC = () => {
               Different Google account detected ({accountSwitchPending.newEmail} vs {accountSwitchPending.previousEmail})
             </p>
             <p>
-              To protect privacy and prevent mixing another person&apos;s records, export a local backup and reset local data before signing into a different Google account on this browser.
+              To protect privacy and avoid mixing accounts, export a backup and reset local data before connecting a different Google account on this device.
             </p>
             <button
               type="button"
@@ -681,15 +682,64 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Short Clear Privacy Disclosure */}
         <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span className="inline-flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-            Data stays in your device&apos;s IndexedDB and optionally encrypted in your own personal Google Drive. Zero developer servers or analytics.
+            Your journal stays private on your device and encrypted if you choose to sync.
           </span>
           <Link to="/privacy" className="font-semibold text-[var(--accent-primary)] hover:underline">
-            Privacy Disclosure →
+            Privacy Details →
           </Link>
+        </div>
+      </section>
+
+      {/* 1b. Enabled Tracking Features (Disabling hides without deleting data!) */}
+      <section className="journal-card p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="text-2xl font-bold">Tracking Features</h2>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            Turn features on or off anytime. Turning a feature off only hides it — your saved progress is never deleted.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {(
+            [
+              { key: 'dailySalah', label: 'Daily Salah', desc: 'Track your five daily obligatory prayers' },
+              { key: 'qaza', label: 'Qaza Prayers', desc: 'Qaza countdown, historical calendar & recovery planner' },
+              { key: 'adhkar', label: 'Adhkar & Dhikr', desc: 'Daily verified Adhkar and custom Tasbih counters' },
+              { key: 'quran', label: 'Quran Reading', desc: 'Interactive Quran reader, audio, Tafsir & daily goals' },
+            ] as const
+          ).map((item) => {
+            const on = enabledModules[item.key];
+            return (
+              <div
+                key={item.key}
+                className="journal-card-soft p-3.5 flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-sm font-semibold">{item.label}</p>
+                  <p className="text-xs text-[var(--text-muted)]">{item.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={`Toggle ${item.label}`}
+                  onClick={() => void handleToggleModule(item.key)}
+                  className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                    on ? 'bg-[var(--accent-primary)]' : 'bg-[var(--border-strong)]'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                      on ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -766,12 +816,62 @@ export const SettingsPage: React.FC = () => {
             </div>
             <DatePickerInput
               id="set-dob"
-              label={`Date of Birth (Age: ${isValidDateKey(dob) ? calculateAge(dob, todayKey) : '—'})`}
+              label={`Date of Birth${isValidDateKey(dob) ? ` (Age: ${calculateAge(dob, todayKey)})` : ' (optional)'}`}
               min="1920-01-01"
               max={todayKey}
               value={dob}
+              clearable
               onChange={setDob}
             />
+
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium">Gender</span>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'female', label: 'Female' },
+                    { id: 'male', label: 'Male' },
+                    { id: 'prefer-not-to-say', label: 'Prefer not to say' },
+                  ] as const
+                ).map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => void handleChangeGender(g.id)}
+                    aria-pressed={(profile.gender ?? 'prefer-not-to-say') === g.id}
+                    className={`py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      (profile.gender ?? 'prefer-not-to-say') === g.id
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-alt)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[var(--bg-surface-alt)] cursor-pointer text-xs">
+              <div>
+                <p className="font-semibold text-[var(--text-primary)]">
+                  Menstrual &amp; postpartum exemption tracking
+                </p>
+                <p className="text-[var(--text-muted)]">
+                  Show daily Menstruation toggle and historical exemption tools.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={profile.exemptionTrackingEnabled ?? true}
+                onChange={(e) =>
+                  void updateProfileFields({
+                    exemptionTrackingEnabled: e.target.checked,
+                  })
+                }
+                className="w-5 h-5 accent-[var(--accent-primary)] shrink-0"
+              />
+            </label>
+
             <button type="submit" className="btn-primary">
               Save Profile
             </button>
@@ -841,7 +941,8 @@ export const SettingsPage: React.FC = () => {
         </section>
       </div>
 
-      {/* 4. Historical Qaza Start Date */}
+      {/* 4. Historical Qaza Start Date (shown only when Qaza tracking is enabled) */}
+      {enabledModules.qaza && (
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -969,8 +1070,10 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
       </section>
+      )}
 
-      {/* 5. Adjust Your Missed Prayer Estimate (Historical Menstruation & Postpartum Nifas) */}
+      {/* 5. Adjust Your Missed Prayer Estimate (shown only when Qaza & exemption tracking are enabled) */}
+      {enabledModules.qaza && (profile.exemptionTrackingEnabled ?? true) && (
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1358,6 +1461,7 @@ export const SettingsPage: React.FC = () => {
           )}
         </div>
       </section>
+      )}
 
       {/* 6. Local JSON Backup & Restore */}
       <section className="journal-card p-5 sm:p-6 space-y-4">

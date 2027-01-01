@@ -110,7 +110,7 @@ export async function requestGoogleOAuthToken(
 ): Promise<{ accessToken: string; expiresAt: number }> {
   if (!clientId.trim()) {
     throw new Error(
-      'Google OAuth Client ID is not configured yet. Configure VITE_GOOGLE_CLIENT_ID or enter your OAuth Web Client ID in Settings.'
+      'Google sign-in is not available right now. You can continue using Salah Journal on this device and export backups anytime.'
     );
   }
   await loadGoogleIdentityScript();

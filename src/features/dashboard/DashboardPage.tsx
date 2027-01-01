@@ -117,6 +117,52 @@ export const DashboardPage: React.FC = () => {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [fullDayCelebration, setFullDayCelebration] = useState(false);
 
+  const enabledModules = useMemo(
+    () =>
+      profile?.enabledModules ?? {
+        dailySalah: true,
+        qaza: true,
+        adhkar: true,
+        quran: true,
+      },
+    [profile?.enabledModules]
+  );
+  const exemptionTrackingEnabled = profile?.exemptionTrackingEnabled ?? true;
+
+  const availableWorkspaceTabs = useMemo(() => {
+    const tabs: Array<{ id: WorkspaceMode; label: string; icon: typeof CalendarCheck2 }> = [];
+    if (enabledModules.dailySalah) tabs.push({ id: 'today', label: 'Today', icon: CalendarCheck2 });
+    if (enabledModules.qaza) tabs.push({ id: 'qaza', label: 'Qaza', icon: Sparkles });
+    if (enabledModules.adhkar) tabs.push({ id: 'adhkar', label: 'Adhkar', icon: BookMarked });
+    return tabs;
+  }, [enabledModules]);
+
+  const effectiveMode: WorkspaceMode | null = useMemo(() => {
+    if (availableWorkspaceTabs.length === 0) return null;
+    if (availableWorkspaceTabs.some((t) => t.id === mode)) return mode;
+    return availableWorkspaceTabs[0]!.id;
+  }, [availableWorkspaceTabs, mode]);
+
+  const relevantAchievements = useMemo(() => {
+    return achievementProgress.filter((a) => {
+      if (a.unlocked) return true;
+      switch (a.definition.category) {
+        case 'qaza-milestone':
+        case 'chapter-completion':
+          return enabledModules.qaza;
+        case 'daily-consistency':
+          return enabledModules.dailySalah;
+        case 'adhkar-dhikr':
+          return enabledModules.adhkar;
+        case 'quran':
+          return enabledModules.quran;
+        case 'xp':
+        default:
+          return true;
+      }
+    });
+  }, [achievementProgress, enabledModules]);
+
   const favSet = useMemo(
     () => new Set(adhkarFavorites.map((f) => f.adhkarId)),
     [adhkarFavorites]
@@ -504,99 +550,175 @@ export const DashboardPage: React.FC = () => {
         </div>
       </header>
 
-      {/* 2. SIGNATURE OVERSIZED MAIN QAZA COUNTDOWN (Always Visible Regardless of Mode!) */}
-      <section
-        aria-label="Main Qaza Countdown"
-        className="journal-card p-5 sm:p-7 relative overflow-hidden border-[var(--accent-primary)]/35"
-      >
-        <ThemeCornerMotif
-          theme={theme}
-          className="w-32 h-32 sm:w-44 sm:h-44 absolute -top-3 -right-3 opacity-25 sm:opacity-65"
-        />
+      {/* 2. MAIN HERO: Qaza Countdown (when Qaza enabled) OR Daily Activity Progress (when Qaza disabled) */}
+      {enabledModules.qaza ? (
+        <section
+          aria-label="Main Qaza Countdown"
+          className="journal-card p-5 sm:p-7 relative overflow-hidden border-[var(--accent-primary)]/35"
+        >
+          <ThemeCornerMotif
+            theme={theme}
+            className="w-32 h-32 sm:w-44 sm:h-44 absolute -top-3 -right-3 opacity-25 sm:opacity-65"
+          />
 
-        <div className="relative z-10 space-y-4">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
-                Main Qaza Countdown
-              </p>
-              <div className="flex items-baseline gap-3 flex-wrap mt-1">
-                <motion.span
-                  key={summary.remainingFullDays}
-                  initial={{ scale: 0.96, opacity: 0.7 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  className="font-rounded text-5xl sm:text-7xl font-bold tracking-tight text-[var(--text-primary)] leading-none"
-                >
-                  {summary.remainingFullDays.toLocaleString()}
-                </motion.span>
-                <span className="font-journal text-2xl sm:text-3xl font-semibold text-[var(--text-secondary)]">
-                  prayer day{summary.remainingFullDays === 1 ? '' : 's'} remaining
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs sm:text-sm text-[var(--text-secondary)]">
-                <span>
-                  <strong className="font-rounded text-[var(--text-primary)]">
-                    {summary.totalOutstanding.toLocaleString()}
-                  </strong>{' '}
-                  individual Qaza prayers remaining
-                </span>
-                {summary.partialProgressPrayers > 0 && (
-                  <span className="text-[var(--accent-primary)] font-medium">
-                    · {summary.partialProgressPrayers.toLocaleString()} partial prayer
-                    {summary.partialProgressPrayers === 1 ? '' : 's'} cleared on open days
+          <div className="relative z-10 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
+                  Main Qaza Countdown
+                </p>
+                <div className="flex items-baseline gap-3 flex-wrap mt-1">
+                  <motion.span
+                    key={summary.remainingFullDays}
+                    initial={{ scale: 0.96, opacity: 0.7 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    className="font-rounded text-5xl sm:text-7xl font-bold tracking-tight text-[var(--text-primary)] leading-none"
+                  >
+                    {summary.remainingFullDays.toLocaleString()}
+                  </motion.span>
+                  <span className="font-journal text-2xl sm:text-3xl font-semibold text-[var(--text-secondary)]">
+                    prayer day{summary.remainingFullDays === 1 ? '' : 's'} remaining
                   </span>
-                )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs sm:text-sm text-[var(--text-secondary)]">
+                  <span>
+                    <strong className="font-rounded text-[var(--text-primary)]">
+                      {summary.totalOutstanding.toLocaleString()}
+                    </strong>{' '}
+                    individual Qaza prayers remaining
+                  </span>
+                  {summary.partialProgressPrayers > 0 && (
+                    <span className="text-[var(--accent-primary)] font-medium">
+                      · {summary.partialProgressPrayers.toLocaleString()} partial prayer
+                      {summary.partialProgressPrayers === 1 ? '' : 's'} cleared on open days
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Full Prayer Days Recovered Today Badge */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="journal-card-soft px-4 py-2.5 text-center min-w-[140px]">
+                  <p className="text-[11px] text-[var(--text-muted)]">Full Days Recovered Today</p>
+                  <p className="font-rounded text-2xl font-bold text-[var(--status-done)]">
+                    {fullDaysRecoveredToday}
+                  </p>
+                </div>
+                <Link to="/qaza" className="btn-secondary !min-h-[44px] text-xs">
+                  <BookOpen className="w-4 h-4" /> Qaza Calendar
+                </Link>
               </div>
             </div>
 
-            {/* Full Prayer Days Recovered Today Badge */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="journal-card-soft px-4 py-2.5 text-center min-w-[140px]">
-                <p className="text-[11px] text-[var(--text-muted)]">Full Days Recovered Today</p>
-                <p className="font-rounded text-2xl font-bold text-[var(--status-done)]">
-                  {fullDaysRecoveredToday}
-                </p>
-              </div>
-              <Link to="/qaza" className="btn-secondary !min-h-[44px] text-xs">
-                <BookOpen className="w-4 h-4" /> Qaza Calendar
-              </Link>
+            {/* Gentle Full-Day Recovered Celebration Banner */}
+            <AnimatePresence>
+              {fullDayCelebration && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  className="rounded-2xl bg-[var(--status-done-soft)] border border-[var(--status-done)]/40 px-4 py-2.5 flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--status-done)]"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Alhamdulillah! You just cleared a full Qaza prayer day.</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* 5 Prayer-Specific Remaining Balances */}
+            <div className="grid grid-cols-5 gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              {PRAYER_TYPES.map((p) => (
+                <div
+                  key={p}
+                  className="rounded-xl bg-[var(--bg-surface-alt)]/80 py-2 px-1.5 text-center"
+                >
+                  <p className="text-[10px] sm:text-xs font-medium text-[var(--text-muted)]">
+                    {PRAYER_LABELS[p]}
+                  </p>
+                  <p className="font-rounded font-bold text-sm sm:text-lg text-[var(--text-primary)] mt-0.5">
+                    {summary.outstandingByPrayer[p].toLocaleString()}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
+        </section>
+      ) : (
+        (() => {
+          const heroPcts: number[] = [];
+          if (enabledModules.dailySalah) heroPcts.push(todayProgress.pct);
+          if (enabledModules.adhkar) {
+            const adhkarTarget = 7 + customDailyTargetsTotal;
+            heroPcts.push(
+              Math.min(
+                100,
+                Math.round(
+                  ((todayAdhkarCompletedCards + customDailyCompleted) / Math.max(1, adhkarTarget)) *
+                    100
+                )
+              )
+            );
+          }
+          if (enabledModules.quran) {
+            heroPcts.push(
+              Math.min(
+                100,
+                Math.round((quranStats.ayahsReadToday / Math.max(1, quranSettings.dailyAyahGoal)) * 100)
+              )
+            );
+          }
+          const combinedDailyPct =
+            heroPcts.length === 0
+              ? 0
+              : Math.round(heroPcts.reduce((a, b) => a + b, 0) / heroPcts.length);
 
-          {/* Gentle Full-Day Recovered Celebration Banner */}
-          <AnimatePresence>
-            {fullDayCelebration && (
-              <motion.div
-                initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6 }}
-                className="rounded-2xl bg-[var(--status-done-soft)] border border-[var(--status-done)]/40 px-4 py-2.5 flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--status-done)]"
-              >
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span>Alhamdulillah! You just cleared a full Qaza prayer day.</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* 5 Prayer-Specific Remaining Balances */}
-          <div className="grid grid-cols-5 gap-2 pt-2 border-t border-[var(--border-subtle)]">
-            {PRAYER_TYPES.map((p) => (
-              <div
-                key={p}
-                className="rounded-xl bg-[var(--bg-surface-alt)]/80 py-2 px-1.5 text-center"
-              >
-                <p className="text-[10px] sm:text-xs font-medium text-[var(--text-muted)]">
-                  {PRAYER_LABELS[p]}
-                </p>
-                <p className="font-rounded font-bold text-sm sm:text-lg text-[var(--text-primary)] mt-0.5">
-                  {summary.outstandingByPrayer[p].toLocaleString()}
-                </p>
+          return (
+            <section
+              aria-label="Daily Activity Progress"
+              className="journal-card p-5 sm:p-7 relative overflow-hidden border-[var(--accent-primary)]/35"
+            >
+              <ThemeCornerMotif
+                theme={theme}
+                className="w-32 h-32 sm:w-44 sm:h-44 absolute -top-3 -right-3 opacity-25 sm:opacity-65"
+              />
+              <div className="relative z-10 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
+                      Daily Activity Progress
+                    </p>
+                    <div className="flex items-baseline gap-3 flex-wrap mt-1">
+                      <span className="font-rounded text-5xl sm:text-6xl font-bold tracking-tight text-[var(--text-primary)] leading-none">
+                        {combinedDailyPct}%
+                      </span>
+                      <span className="font-journal text-2xl sm:text-3xl font-semibold text-[var(--text-secondary)]">
+                        of today&apos;s goals completed
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {enabledModules.quran && (
+                      <Link to="/quran" className="btn-secondary !min-h-[42px] text-xs">
+                        <BookOpenText className="w-4 h-4" /> Continue Quran
+                      </Link>
+                    )}
+                    <Link to="/settings" className="btn-ghost !min-h-[42px] text-xs">
+                      Manage Features
+                    </Link>
+                  </div>
+                </div>
+                <div className="h-2.5 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-300"
+                    style={{ width: `${combinedDailyPct}%` }}
+                  />
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
+            </section>
+          );
+        })()
+      )}
 
       {/* 3. DAILY ACTIVITY & GOALS SUMMARY (Always visible regardless of selected toggle) */}
       <section
@@ -612,60 +734,73 @@ export const DashboardPage: React.FC = () => {
               Today&apos;s progress across Salah, Qaza, Adhkar, and Quran
             </p>
           </div>
-          <Link
-            to="/qaza?tab=goals"
-            className="text-xs font-semibold text-[var(--accent-primary)] hover:underline"
-          >
-            {activeGoal.isComplete
-              ? 'Qaza Complete'
-              : `Est: ${formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays, activeGoal.estimatedRemainingDays)} (${activeGoal.estimatedCompletionDate ? formatShortDate(activeGoal.estimatedCompletionDate) : '—'})`} →
-          </Link>
+          {enabledModules.qaza && (
+            <Link
+              to="/qaza?tab=goals"
+              className="text-xs font-semibold text-[var(--accent-primary)] hover:underline"
+            >
+              {activeGoal.isComplete
+                ? 'Qaza Complete'
+                : `Est: ${formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays, activeGoal.estimatedRemainingDays)} (${activeGoal.estimatedCompletionDate ? formatShortDate(activeGoal.estimatedCompletionDate) : '—'})`} →
+            </Link>
+          )}
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {[
-            {
-              label: 'Salah',
-              done: todayProgress.completed,
-              target: todayProgress.applicable,
-              sublabel:
-                todayProgress.applicable === 0
-                  ? 'Exempt day'
-                  : todayProgress.completed >= todayProgress.applicable
-                    ? 'All done today'
-                    : `${todayProgress.applicable - todayProgress.completed} remaining`,
-              to: '/salah',
-            },
-            {
-              label: 'Qaza',
-              done: qazaTodayTotal,
-              target: activeGoal.dailyExtraTarget,
-              sublabel:
-                activeGoal.dailyExtraTarget <= 0
-                  ? 'Goal complete'
-                  : qazaTodayTotal >= activeGoal.dailyExtraTarget
-                    ? 'Daily target met'
-                    : `${activeGoal.dailyExtraTarget - qazaTodayTotal} prayers left`,
-              to: '/qaza',
-            },
-            {
-              label: 'Adhkar',
-              done: todayAdhkarCompletedCards + customDailyCompleted,
-              target: 7 + customDailyTargetsTotal,
-              sublabel:
-                todayAdhkarCompletedCards + customDailyCompleted >= 7 + customDailyTargetsTotal
-                  ? 'Daily goal met'
-                  : `${7 + customDailyTargetsTotal - (todayAdhkarCompletedCards + customDailyCompleted)} remaining`,
-              to: '/adhkar',
-            },
-            {
-              label: 'Quran',
-              done: quranStats.ayahsReadToday,
-              target: quranSettings.dailyAyahGoal,
-              sublabel: `${quranMinutesToday}m · ${quranStats.currentStreak}d streak · ${quranStats.completionPercent}%`,
-              to: '/quran',
-            },
-          ].map((g) => {
+            enabledModules.dailySalah
+              ? {
+                  label: 'Salah',
+                  done: todayProgress.completed,
+                  target: todayProgress.applicable,
+                  sublabel:
+                    todayProgress.applicable === 0
+                      ? 'Exempt day'
+                      : todayProgress.completed >= todayProgress.applicable
+                        ? 'All done today'
+                        : `${todayProgress.applicable - todayProgress.completed} remaining`,
+                  to: '/salah',
+                }
+              : null,
+            enabledModules.qaza
+              ? {
+                  label: 'Qaza',
+                  done: qazaTodayTotal,
+                  target: activeGoal.dailyExtraTarget,
+                  sublabel:
+                    activeGoal.dailyExtraTarget <= 0
+                      ? 'Goal complete'
+                      : qazaTodayTotal >= activeGoal.dailyExtraTarget
+                        ? 'Daily target met'
+                        : `${activeGoal.dailyExtraTarget - qazaTodayTotal} prayers left`,
+                  to: '/qaza',
+                }
+              : null,
+            enabledModules.adhkar
+              ? {
+                  label: 'Adhkar',
+                  done: todayAdhkarCompletedCards + customDailyCompleted,
+                  target: 7 + customDailyTargetsTotal,
+                  sublabel:
+                    todayAdhkarCompletedCards + customDailyCompleted >=
+                    7 + customDailyTargetsTotal
+                      ? 'Daily goal met'
+                      : `${7 + customDailyTargetsTotal - (todayAdhkarCompletedCards + customDailyCompleted)} remaining`,
+                  to: '/adhkar',
+                }
+              : null,
+            enabledModules.quran
+              ? {
+                  label: 'Quran',
+                  done: quranStats.ayahsReadToday,
+                  target: quranSettings.dailyAyahGoal,
+                  sublabel: `${quranMinutesToday}m · ${quranStats.currentStreak}d streak · ${quranStats.completionPercent}%`,
+                  to: '/quran',
+                }
+              : null,
+          ]
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .map((g) => {
             const pct =
               g.target <= 0
                 ? g.label === 'Salah' || g.label === 'Qaza'
@@ -698,7 +833,7 @@ export const DashboardPage: React.FC = () => {
       </section>
 
       {/* Unresolved Past Days Alert */}
-      {unresolvedDays.length > 0 && (
+      {enabledModules.dailySalah && unresolvedDays.length > 0 && (
         <Link
           to="/salah"
           className="journal-card px-4 py-3 flex items-center justify-between gap-3 hover:border-[var(--accent-primary)] transition-colors"
@@ -713,45 +848,59 @@ export const DashboardPage: React.FC = () => {
         </Link>
       )}
 
-      {/* 4. SEGMENTED WORKSPACE TOGGLE: TODAY | QAZA | ADHKAR */}
-      <div
-        role="tablist"
-        aria-label="Daily Ibadah Workspace Mode"
-        className="journal-card p-1.5 grid grid-cols-3 gap-1.5"
-      >
-        {(
-          [
-            { id: 'today', label: 'Today', icon: CalendarCheck2 },
-            { id: 'qaza', label: 'Qaza', icon: Sparkles },
-            { id: 'adhkar', label: 'Adhkar', icon: BookMarked },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = mode === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setMode(tab.id)}
-              className={`min-h-[46px] rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                active
-                  ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* 4. SEGMENTED WORKSPACE TOGGLE (Only enabled tabs shown!) */}
+      {availableWorkspaceTabs.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Daily Ibadah Workspace Mode"
+          className="journal-card p-1.5 grid gap-1.5"
+          style={{
+            gridTemplateColumns: `repeat(${availableWorkspaceTabs.length}, minmax(0, 1fr))`,
+          }}
+        >
+          {availableWorkspaceTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = effectiveMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMode(tab.id)}
+                className={`min-h-[46px] rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      {/* 4. SELECTED ACTIVITY CONTROLS */}
+      {/* 5. SELECTED ACTIVITY CONTROLS */}
       <section className="journal-card p-4 sm:p-6">
+        {effectiveMode === null && enabledModules.quran && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold leading-tight">Continue Quran Reading</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                Today: <strong>{quranStats.ayahsReadToday} / {quranSettings.dailyAyahGoal} Ayahs</strong> ·{' '}
+                {quranStats.currentStreak}-day streak · {quranStats.completionPercent}% complete
+              </p>
+            </div>
+            <Link to="/quran" className="btn-primary">
+              <BookOpenText className="w-4 h-4" /> Open Quran Reader
+            </Link>
+          </div>
+        )}
+
         {/* === TODAY MODE === */}
-        {mode === 'today' && (
+        {effectiveMode === 'today' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -763,21 +912,23 @@ export const DashboardPage: React.FC = () => {
                 </p>
               </div>
 
-              {/* Single Menstruation Toggle */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(activeMenstruation)}
-                onClick={handleToggleMenstruation}
-                className={`min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors cursor-pointer ${
-                  activeMenstruation
-                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
-                    : 'bg-[var(--bg-surface-alt)] text-[var(--text-secondary)] border-[var(--border-strong)] hover:border-[var(--accent-primary)]'
-                }`}
-              >
-                <Heart className="w-4 h-4" />
-                <span>Menstruation: {activeMenstruation ? 'On' : 'Off'}</span>
-              </button>
+              {/* Single Menstruation Toggle — shown ONLY when exemption tracking is enabled! */}
+              {exemptionTrackingEnabled && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(activeMenstruation)}
+                  onClick={handleToggleMenstruation}
+                  className={`min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                    activeMenstruation
+                      ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-surface-alt)] text-[var(--text-secondary)] border-[var(--border-strong)] hover:border-[var(--accent-primary)]'
+                  }`}
+                >
+                  <Heart className="w-4 h-4" />
+                  <span>Menstruation: {activeMenstruation ? 'On' : 'Off'}</span>
+                </button>
+              )}
             </div>
 
             <div className="h-2 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
@@ -863,7 +1014,7 @@ export const DashboardPage: React.FC = () => {
         )}
 
         {/* === QAZA MODE === */}
-        {mode === 'qaza' && (
+        {effectiveMode === 'qaza' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -932,7 +1083,7 @@ export const DashboardPage: React.FC = () => {
         )}
 
         {/* === ADHKAR MODE === */}
-        {mode === 'adhkar' && (
+        {effectiveMode === 'adhkar' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1113,7 +1264,16 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
             <span className="text-[var(--text-muted)]">
-              Salah {reviewedDayStats.salahApplicable === 0 ? 'Exempt' : `${reviewedDayStats.salahDone}/${reviewedDayStats.salahApplicable}`} · Qaza +{reviewedDayStats.qazaDay} · Adhkar {reviewedDayStats.adhkarDay} · Quran {reviewedDayStats.quranMinsDay}m
+              {[
+                enabledModules.dailySalah
+                  ? `Salah ${reviewedDayStats.salahApplicable === 0 ? 'Exempt' : `${reviewedDayStats.salahDone}/${reviewedDayStats.salahApplicable}`}`
+                  : null,
+                enabledModules.qaza ? `Qaza +${reviewedDayStats.qazaDay}` : null,
+                enabledModules.adhkar ? `Adhkar ${reviewedDayStats.adhkarDay}` : null,
+                enabledModules.quran ? `Quran ${reviewedDayStats.quranMinsDay}m` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           </div>
           <div className="grid grid-cols-7 gap-1.5">
@@ -1147,50 +1307,52 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Remaining Qaza Days Over Time Graph */}
-          <div className="journal-card p-5 lg:col-span-6 space-y-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold">Remaining Prayer Days Over Time</h2>
-              <Link to="/qaza?tab=goals" className="text-xs font-semibold text-[var(--accent-primary)]">
-                All Charts →
-              </Link>
+          {/* Remaining Qaza Days Over Time Graph — ONLY when Qaza tracking is enabled */}
+          {enabledModules.qaza && (
+            <div className="journal-card p-5 lg:col-span-6 space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold">Remaining Prayer Days Over Time</h2>
+                <Link to="/qaza?tab=goals" className="text-xs font-semibold text-[var(--accent-primary)]">
+                  All Charts →
+                </Link>
+              </div>
+              {remainingDaysTrendData.length === 0 ? (
+                <div className="h-44 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
+                  Snapshots build automatically as you record Qaza and daily prayers.
+                </div>
+              ) : (
+                <div className="h-44 w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={remainingDaysTrendData} margin={{ top: 6, right: 10, left: -14, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={themeDef.chartColors.grid} />
+                      <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                      <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          borderRadius: '12px',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="remainingDays"
+                        name="Remaining Prayer Days"
+                        stroke={themeDef.chartColors.primary}
+                        fill={themeDef.chartColors.secondary}
+                        fillOpacity={0.35}
+                        strokeWidth={2.2}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </div>
-            {remainingDaysTrendData.length === 0 ? (
-              <div className="h-44 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
-                Snapshots build automatically as you record Qaza and daily prayers.
-              </div>
-            ) : (
-              <div className="h-44 w-full min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={remainingDaysTrendData} margin={{ top: 6, right: 10, left: -14, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={themeDef.chartColors.grid} />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                    <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="remainingDays"
-                      name="Remaining Prayer Days"
-                      stroke={themeDef.chartColors.primary}
-                      fill={themeDef.chartColors.secondary}
-                      fillOpacity={0.35}
-                      strokeWidth={2.2}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
+          )}
 
           {/* Weekly XP & Daily Salah Consistency */}
-          <div className="journal-card p-5 lg:col-span-6 space-y-4">
+          <div className={`journal-card p-5 space-y-4 ${enabledModules.qaza ? 'lg:col-span-6' : 'lg:col-span-12'}`}>
             <div>
               <div className="flex items-center justify-between mb-2">
                 <h2 className="text-xl font-bold">Daily &amp; Weekly XP</h2>
@@ -1200,7 +1362,7 @@ export const DashboardPage: React.FC = () => {
               </div>
               {totalXp === 0 ? (
                 <div className="h-28 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-3 text-center">
-                  Complete Salah, Qaza, Adhkar, or Quran reading to chart your weekly XP.
+                  Record your daily activities to chart your weekly progress.
                 </div>
               ) : (
                 <div className="h-28 w-full min-w-0">
@@ -1225,40 +1387,42 @@ export const DashboardPage: React.FC = () => {
               <p className="text-[10px] text-[var(--text-muted)] mt-1">{XP_DISCLAIMER}</p>
             </div>
 
-            {/* 7-Day Daily Salah Consistency */}
-            <div className="pt-2 border-t border-[var(--border-subtle)]">
-              <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
-                7-Day Daily Salah Consistency
-              </p>
-              <div className="grid grid-cols-7 gap-1.5">
-                {weeklySalahConsistency.map((d) => {
-                  const pct =
-                    d.applicable === 0
-                      ? 100
-                      : Math.round((d.done / d.applicable) * 100);
-                  return (
-                    <div key={d.dateKey} className="text-center">
-                      <div className="h-10 rounded-lg bg-[var(--bg-surface-alt)] flex items-end p-0.5 overflow-hidden">
-                        <div
-                          className="w-full rounded bg-[var(--accent-primary)]"
-                          style={{
-                            height: `${Math.max(12, pct)}%`,
-                            opacity: d.done > 0 || d.exempt === 5 ? 0.95 : 0.15,
-                          }}
-                          title={`${d.dateKey}: ${d.applicable === 0 ? 'Exempt' : `${d.done}/${d.applicable}`}`}
-                        />
+            {/* 7-Day Daily Salah Consistency — ONLY when Daily Salah is enabled */}
+            {enabledModules.dailySalah && (
+              <div className="pt-2 border-t border-[var(--border-subtle)]">
+                <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
+                  7-Day Daily Salah Consistency
+                </p>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {weeklySalahConsistency.map((d) => {
+                    const pct =
+                      d.applicable === 0
+                        ? 100
+                        : Math.round((d.done / d.applicable) * 100);
+                    return (
+                      <div key={d.dateKey} className="text-center">
+                        <div className="h-10 rounded-lg bg-[var(--bg-surface-alt)] flex items-end p-0.5 overflow-hidden">
+                          <div
+                            className="w-full rounded bg-[var(--accent-primary)]"
+                            style={{
+                              height: `${Math.max(12, pct)}%`,
+                              opacity: d.done > 0 || d.exempt === 5 ? 0.95 : 0.15,
+                            }}
+                            title={`${d.dateKey}: ${d.applicable === 0 ? 'Exempt' : `${d.done}/${d.applicable}`}`}
+                          />
+                        </div>
+                        <span className="text-[10px] text-[var(--text-muted)]">{d.label}</span>
                       </div>
-                      <span className="text-[10px] text-[var(--text-muted)]">{d.label}</span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </section>
 
-      {/* 6. RECENT ACHIEVEMENT STICKERS */}
+      {/* 7. RECENT ACHIEVEMENT STICKERS */}
       <section className="journal-card p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-2xl font-bold flex items-center gap-2">
@@ -1266,7 +1430,7 @@ export const DashboardPage: React.FC = () => {
             Recent Achievement Stickers
           </h2>
           <Link to="/achievements" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
-            View All ({achievementProgress.filter((a) => a.unlocked).length}/{achievementProgress.length}) →
+            View All ({relevantAchievements.filter((a) => a.unlocked).length}/{relevantAchievements.length}) →
           </Link>
         </div>
 
@@ -1285,7 +1449,7 @@ export const DashboardPage: React.FC = () => {
           <div className="journal-card-soft p-4 flex items-center gap-3">
             <BookOpenText className="w-5 h-5 text-[var(--accent-primary)] shrink-0 opacity-75" />
             <p className="text-xs text-[var(--text-secondary)]">
-              Stickers unlock as you genuinely complete Qaza prayers, daily Salah, Adhkar, and Quran sessions.
+              Stickers unlock automatically as you complete your daily goals.
             </p>
           </div>
         )}

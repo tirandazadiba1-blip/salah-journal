@@ -4,7 +4,7 @@ import {
   createDefaultQuranSettings,
   db,
 } from '../db/database';
-import type { BackupPayload } from '../domain/types';
+import { DEFAULT_TRACKING_MODULES, type BackupPayload } from '../domain/types';
 import { computeQazaSummary } from './monthSlots';
 
 export interface BackupPreview {
@@ -287,6 +287,14 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         await db.profile.put({
           ...payload.data.profile,
           id: 'primary',
+          gender: payload.data.profile.gender ?? 'prefer-not-to-say',
+          exemptionTrackingEnabled:
+            typeof payload.data.profile.exemptionTrackingEnabled === 'boolean'
+              ? payload.data.profile.exemptionTrackingEnabled
+              : true,
+          enabledModules: payload.data.profile.enabledModules ?? {
+            ...DEFAULT_TRACKING_MODULES,
+          },
           reducedMotion: Boolean(payload.data.profile.reducedMotion),
           highContrast: Boolean(payload.data.profile.highContrast),
           dailyQuranGoalMinutes:

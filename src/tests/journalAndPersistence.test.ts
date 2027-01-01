@@ -236,20 +236,28 @@ describe('Journal Service, IndexedDB Persistence, Achievements & Backup', () => 
     });
     v1.close();
 
-    // Open with v4 SalahJournalDatabase -> triggers v1->v2->v3->v4 upgrades cleanly!
-    const v4 = new SalahJournalDatabase(migName);
-    await v4.open();
-    const migrated = await v4.profile.get('primary');
+    // Open with v5 SalahJournalDatabase -> triggers v1->v2->v3->v4->v5 upgrades cleanly!
+    const v5 = new SalahJournalDatabase(migName);
+    await v5.open();
+    const migrated = await v5.profile.get('primary');
     expect(migrated?.name).toBe('Nadia');
     expect(migrated?.reducedMotion).toBe(false);
     expect(migrated?.highContrast).toBe(false);
     expect(migrated?.backupReminderDays).toBe(14);
     expect(migrated?.dailyQuranGoalMinutes).toBe(15);
-    const qSettings = await v4.quranSettings.get('primary');
+    expect(migrated?.gender).toBe('prefer-not-to-say');
+    expect(migrated?.exemptionTrackingEnabled).toBe(true);
+    expect(migrated?.enabledModules).toEqual({
+      dailySalah: true,
+      qaza: true,
+      adhkar: true,
+      quran: true,
+    });
+    const qSettings = await v5.quranSettings.get('primary');
     expect(qSettings?.dailyAyahGoal).toBe(10);
-    const meta = await v4.appMetadata.get('schemaVersion');
-    expect(meta?.value).toBe('4');
+    const meta = await v5.appMetadata.get('schemaVersion');
+    expect(meta?.value).toBe('5');
 
-    await v4.delete();
+    await v5.delete();
   });
 });

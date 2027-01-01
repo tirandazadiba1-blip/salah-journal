@@ -12,6 +12,7 @@ import { QuickQazaModal } from './features/qaza/QuickQazaModal';
 import { QuranPage } from './features/quran/QuranPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StickerCollectionPage } from './features/stickers/StickerCollectionPage';
+import { DEFAULT_TRACKING_MODULES } from './domain/types';
 import { useProfile } from './hooks/useJournalData';
 import {
   hasUnlockedPassphrase,
@@ -95,6 +96,7 @@ export const App: React.FC = () => {
                 <AppShell
                   theme={profile.theme}
                   userName={profile.name}
+                  enabledModules={profile.enabledModules ?? DEFAULT_TRACKING_MODULES}
                   highContrast={profile.highContrast}
                   reducedMotion={profile.reducedMotion}
                   onUpdatePwa={() => void updateSwRef.current?.(true)}
@@ -102,12 +104,48 @@ export const App: React.FC = () => {
               }
             >
               <Route index element={<DashboardPage />} />
-              <Route path="salah" element={<DailySalahPage />} />
+              <Route
+                path="salah"
+                element={
+                  (profile.enabledModules?.dailySalah ?? true) ? (
+                    <DailySalahPage />
+                  ) : (
+                    <Navigate to="/" replace />
+                  )
+                }
+              />
               <Route path="daily" element={<Navigate to="/salah" replace />} />
-              <Route path="qaza" element={<QazaJournalPage />} />
+              <Route
+                path="qaza"
+                element={
+                  (profile.enabledModules?.qaza ?? true) ? (
+                    <QazaJournalPage />
+                  ) : (
+                    <Navigate to="/" replace />
+                  )
+                }
+              />
               <Route path="goals" element={<Navigate to="/qaza?tab=goals" replace />} />
-              <Route path="adhkar" element={<AdhkarPage />} />
-              <Route path="quran" element={<QuranPage />} />
+              <Route
+                path="adhkar"
+                element={
+                  (profile.enabledModules?.adhkar ?? true) ? (
+                    <AdhkarPage />
+                  ) : (
+                    <Navigate to="/" replace />
+                  )
+                }
+              />
+              <Route
+                path="quran"
+                element={
+                  (profile.enabledModules?.quran ?? true) ? (
+                    <QuranPage />
+                  ) : (
+                    <Navigate to="/" replace />
+                  )
+                }
+              />
               <Route path="achievements" element={<StickerCollectionPage />} />
               <Route path="stickers" element={<Navigate to="/achievements" replace />} />
               <Route path="settings" element={<SettingsPage />} />
@@ -115,7 +153,7 @@ export const App: React.FC = () => {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-          <QuickQazaModal />
+          {(profile.enabledModules?.qaza ?? true) && <QuickQazaModal />}
         </>
       )}
     </HashRouter>

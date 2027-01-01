@@ -9,16 +9,26 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     test.setTimeout(90_000);
     await page.goto('/');
 
-    // 1. Clean Onboarding (NO demo buttons, NO hardcoded DOB!)
-    await expect(page.getByText('Choose Your Journal Theme')).toBeVisible();
+    // 1. Clean Personalized Onboarding (Welcome + Google Sign-In, NO demo buttons, NO technical Client ID!)
+    await expect(page.getByText('Welcome to Salah Journal')).toBeVisible();
     await expect(page.getByText(/Try Sample/i)).toHaveCount(0);
+    await expect(page.getByText(/Client ID/i)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Continue with Google/i })).toBeVisible();
 
     await page.getByRole('button', { name: /Baby Pink/i }).click();
-    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.getByRole('button', { name: /Continue without an account/i }).click();
 
+    // Step 2: About You (Name + Female; NO DOB asked here!)
     await page.getByLabel('Your Name').fill('Nadia');
-    // Verify ZERO native browser date inputs exist and select birthday via custom theme-aware DatePicker!
+    await expect(page.getByLabel('Date of Birth')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Female/i }).click();
+    await page.getByRole('button', { name: /^Continue$/i }).click();
+
+    // Step 3: Tracking features (keep all 4 enabled)
+    await expect(page.getByText(/What Would You Like to Track\?/i)).toBeVisible();
+    await page.getByRole('button', { name: /^Continue$/i }).click();
+
+    // Qaza Step A: DOB via custom theme-aware DatePicker + custom start date
     await expect(page.locator('input[type="date"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Open calendar' }).click();
     await expect(page.getByRole('dialog', { name: /Date of Birth calendar/i })).toBeVisible();
@@ -26,14 +36,13 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.getByLabel('Select month').selectOption('7');
     await page.getByRole('gridcell', { name: /31 July 1997/i }).click();
     await expect(page.getByLabel('Date of Birth')).toHaveValue('31 July 1997');
-    await page.getByRole('button', { name: /Continue$/i }).click();
 
     // Pick custom recent date (2026-12-22 -> 10 historical days before 2027-01-01 = 50 prayers!)
     await page.getByRole('button', { name: /Choose a custom starting date/i }).click();
     await expect(page.locator('input[type="date"]')).toHaveCount(0);
     await page.getByLabel('Custom Starting Date').fill('22 December 2026');
     await page.getByLabel('Custom Starting Date').blur();
-    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.getByRole('button', { name: /^Continue$/i }).click();
 
     // Step 4: "Calculate Your Missed Prayers" & redesigned "Adjust your missed prayer estimate"
     await expect(page.getByText('Calculate Your Missed Prayers')).toBeVisible();
@@ -227,11 +236,14 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     await page.getByRole('button', { name: /Finish Session/i }).click();
     await dismissStickerIfOpen();
 
-    // 9. Export JSON backup in Settings & restore into a SECOND independent browser profile!
+    // 9. Export JSON backup in Settings (verify simplified non-technical Google Sync UI!) & restore into Device B
     await page.locator('a[href="#/settings"]:visible').first().click();
     await expect(page.getByRole('heading', { name: /Settings & Sync/i })).toBeVisible();
     await expect(page.locator('input[type="date"]')).toHaveCount(0);
-    await expect(page.getByText(/Google Drive Sync \(Optional\)/i)).toBeVisible();
+    await expect(
+      page.getByText(/Connect your Google account to keep your progress safe and access it on other devices\./i)
+    ).toBeVisible();
+    await expect(page.getByText(/Google OAuth Web Client ID/i)).toHaveCount(0);
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Export JSON Backup/i }).click();
@@ -241,31 +253,37 @@ test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Pr
     const rawJson = fs.readFileSync(backupPath, 'utf-8');
     expect(rawJson).toContain('"name": "Nadia"');
 
-    // Open a completely separate clean browser profile (Device B) and verify clean onboarding + restore!
+    // Open a completely separate clean browser profile (Device B) and verify clean onboarding!
     const deviceBContext = await browser.newContext();
     const deviceBPage = await deviceBContext.newPage();
     await deviceBPage.goto('/');
-    await expect(deviceBPage.getByText('Choose Your Journal Theme')).toBeVisible();
+    await expect(deviceBPage.getByText('Welcome to Salah Journal')).toBeVisible();
     await deviceBContext.close();
   });
 
-  test('offline mode preserves local data and navigation', async ({ page, context }) => {
+  test('offline mode + Male user with Qaza disabled (skips Qaza setup, hides Qaza countdown & menstruation toggle)', async ({
+    page,
+    context,
+  }) => {
     await page.goto('/');
-    // Quick onboarding
-    await page.getByRole('button', { name: /Continue$/i }).click();
-    await page.getByLabel('Your Name').fill('Samira');
-    await page.getByLabel('Date of Birth').fill('2001-01-01');
-    await page.getByRole('button', { name: /Continue$/i }).click();
-    await page.getByRole('button', { name: /Choose a custom starting date/i }).click();
-    await page.getByLabel('Custom Starting Date').fill('2026-12-28');
-    await page.getByRole('button', { name: /Continue$/i }).click();
-    await page.locator('#onb-confirm-estimate').check();
-    await page.getByRole('button', { name: /Continue$/i }).click();
-    await page.getByRole('button', { name: /Continue$/i }).click();
+    // Quick personalized onboarding: Male + Qaza disabled (Daily Salah, Adhkar & Quran only)
+    await page.getByRole('button', { name: /Continue without an account/i }).click();
+    await page.getByLabel('Your Name').fill('Samir');
+    await page.getByRole('button', { name: /^Male/i }).click();
+    await page.getByRole('button', { name: /^Continue$/i }).click();
+    await page.getByRole('checkbox', { name: /Qaza Prayers/i }).click();
+    await page.getByRole('button', { name: /^Continue$/i }).click();
+    // Skipped all Qaza steps & DOB! Directly on Confirmation:
+    await expect(page.getByText(/Assalamu Alaikum, Samir/i)).toBeVisible();
     await page.getByRole('button', { name: /Open My Salah Journal/i }).click();
 
-    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Samira/i })).toBeVisible();
-    await page.waitForTimeout(1200);
+    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Samir/i })).toBeVisible();
+    // Qaza countdown & Qaza tab & Menstruation toggle MUST be hidden; Daily Activity Progress hero shown instead!
+    await expect(page.getByLabel('Main Qaza Countdown')).toHaveCount(0);
+    await expect(page.getByLabel('Daily Activity Progress')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /^Qaza$/i })).toHaveCount(0);
+    await expect(page.getByText(/Menstruation:/i)).toHaveCount(0);
+    await page.waitForTimeout(800);
 
     // Cache Surah Al-Fatihah while online (wait for real Ayah card to finish loading & caching!)
     await page.locator('a[href="#/quran"]:visible').first().click();

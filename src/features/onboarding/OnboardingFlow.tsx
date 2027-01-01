@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookMarked,
+  BookOpen,
+  BookOpenText,
   Calendar,
+  CalendarCheck2,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -29,6 +33,8 @@ import {
   type PrayerCounts,
   type QazaStartOption,
   type ThemeId,
+  type TrackingModules,
+  type UserGender,
 } from '../../domain/types';
 import {
   countCombinedExemptionBreakdown,
@@ -65,38 +71,64 @@ import {
 import { ThemeCornerMotif, ThemeMiniBadgeIcon } from '../../components/artwork/ThemeDecorations';
 import { DatePickerInput } from '../../components/ui/DatePickerInput';
 
-const TOTAL_STEPS = 6;
+type OnboardingStepId =
+  | 'welcome'
+  | 'profile'
+  | 'features'
+  | 'qaza-start'
+  | 'qaza-estimate'
+  | 'qaza-pace'
+  | 'confirm';
 
-const STEP_LABELS = [
-  'Theme',
-  'Profile',
-  'Start Date',
-  'Missed Prayers',
-  'Goal Pace',
-  'Confirm',
-];
+const STEP_META: Record<OnboardingStepId, string> = {
+  welcome: 'Welcome',
+  profile: 'About You',
+  features: 'Features',
+  'qaza-start': 'Start Date',
+  'qaza-estimate': 'Missed Prayers',
+  'qaza-pace': 'Goal Pace',
+  confirm: 'Confirm',
+};
 
 export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   onComplete,
 }) => {
   const { enqueueCelebrations, pushToast } = useAppStore();
   const todayKey = useMemo(() => getTodayDateKey(), []);
+  const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
 
-  const [step, setStep] = useState(1);
+  const [stepId, setStepId] = useState<OnboardingStepId>('welcome');
   const [submitting, setSubmitting] = useState(false);
 
-  // Step 1: Theme
+  // Step 1: Welcome, Google Sign-In & Theme
   const [theme, setTheme] = useState<ThemeId>('matcha');
+  const [googleRestorePrompt, setGoogleRestorePrompt] = useState<{
+    email: string;
+    hasRemoteBackup: boolean;
+  } | null>(null);
+  const [googlePassphrase, setGooglePassphrase] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleNotice, setGoogleNotice] = useState<string | null>(null);
 
-  // Step 2: Profile (no hardcoded personal info or birth dates!)
+  // Step 2: Profile Personalization (Name + Gender + optional exemption toggle)
   const [name, setName] = useState('');
-  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [gender, setGender] = useState<UserGender>('prefer-not-to-say');
+  const [exemptionTrackingEnabled, setExemptionTrackingEnabled] = useState(false);
 
-  // Step 3: Qaza start date
+  // Step 3: Optional Tracking Modules
+  const [enabledModules, setEnabledModules] = useState<TrackingModules>({
+    dailySalah: true,
+    qaza: true,
+    adhkar: true,
+    quran: true,
+  });
+
+  // Conditional Qaza Steps (asked ONLY when enabledModules.qaza is true!)
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [startOption, setStartOption] = useState<QazaStartOption>('age10');
   const [customStartDate, setCustomStartDate] = useState('');
 
-  // Step 4: Calculate Your Missed Prayers (default 0% excluded so full calculated days appear immediately!)
+  // Qaza Estimation & Redesigned Historical Exemptions
   const [showAdvancedAdjustments, setShowAdvancedAdjustments] = useState(false);
   const [estimatedCompletedPercent, setEstimatedCompletedPercent] = useState(0);
   const [knownRanges, setKnownRanges] = useState<CompletedDateRange[]>([]);
@@ -104,7 +136,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   const [newRangeEnd, setNewRangeEnd] = useState('');
   const [knownCounts, setKnownCounts] = useState<PrayerCounts>(createEmptyPrayerCounts());
 
-  // Redesigned Historical Exemptions: Two independent toggles, both disabled by default
+  // Two independent historical exemption toggles, both OFF by default
   const [enableMenstruationEstimate, setEnableMenstruationEstimate] = useState(false);
   const [mensPrecision, setMensPrecision] = useState<ExemptionStartPrecision>('age');
   const [mensExactDate, setMensExactDate] = useState('');
@@ -121,29 +153,63 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   const [editingNifasId, setEditingNifasId] = useState<string | null>(null);
   const [estimationConfirmed, setEstimationConfirmed] = useState(false);
 
-  const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
-
-  // Step 5: Goal pace selection
+  // Qaza Goal Pace
   const [selectedPlanId, setSelectedPlanId] = useState<GoalPlanId | 'later'>('balanced');
   const [customDailyTarget, setCustomDailyTarget] = useState(5);
 
-  // Optional Google Sign-In during onboarding (restore existing Drive backup or continue without account)
-  const [googleRestorePrompt, setGoogleRestorePrompt] = useState<{
-    email: string;
-    hasRemoteBackup: boolean;
-  } | null>(null);
-  const [googlePassphrase, setGooglePassphrase] = useState('');
-  const [googleBusy, setGoogleBusy] = useState(false);
-  const [googleError, setGoogleError] = useState<string | null>(null);
+  const activeSteps = useMemo<OnboardingStepId[]>(() => {
+    if (enabledModules.qaza) {
+      return [
+        'welcome',
+        'profile',
+        'features',
+        'qaza-start',
+        'qaza-estimate',
+        'qaza-pace',
+        'confirm',
+      ];
+    }
+    return ['welcome', 'profile', 'features', 'confirm'];
+  }, [enabledModules.qaza]);
 
+  const currentStepIndex = Math.max(0, activeSteps.indexOf(stepId));
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+  }, [theme]);
+
+  const handleSelectGender = (nextGender: UserGender) => {
+    setGender(nextGender);
+    if (nextGender === 'female') {
+      setExemptionTrackingEnabled(true);
+    } else if (nextGender === 'male') {
+      setExemptionTrackingEnabled(false);
+      setEnableMenstruationEstimate(false);
+      setEnablePostpartum(false);
+    } else {
+      setExemptionTrackingEnabled(false);
+    }
+  };
+
+  const handleToggleModule = (key: keyof TrackingModules) => {
+    setEnabledModules((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const anyModuleEnabled =
+    enabledModules.dailySalah ||
+    enabledModules.qaza ||
+    enabledModules.adhkar ||
+    enabledModules.quran;
+
+  // Friendly, non-technical Google Sign-In handler
   const handleContinueWithGoogle = async () => {
     setGoogleBusy(true);
-    setGoogleError(null);
+    setGoogleNotice(null);
     try {
       const cid = await getConfiguredGoogleClientId();
       if (!cid) {
-        setGoogleError(
-          'Google Sign-In is not configured with a Client ID yet. Choose "Continue without an account" to start right away, or configure your OAuth Client ID in Settings.'
+        setGoogleNotice(
+          'Google Sign-In is not available right now. You can continue without an account and use Salah Journal privately on this device.'
         );
         return;
       }
@@ -155,8 +221,10 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
       if (!res.remoteBackupExists && res.account.name && !name) {
         setName(res.account.name.split(' ')[0] ?? res.account.name);
       }
-    } catch (err) {
-      setGoogleError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } catch {
+      setGoogleNotice(
+        'We could not sign in with Google right now. Please try again or continue without an account.'
+      );
     } finally {
       setGoogleBusy(false);
     }
@@ -164,30 +232,28 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
 
   const handleRestoreFromGoogle = async () => {
     if (googlePassphrase.trim().length < 6) {
-      setGoogleError('Enter your sync passphrase (at least 6 characters).');
+      setGoogleNotice('Please enter your recovery passphrase (at least 6 characters).');
       return;
     }
     setGoogleBusy(true);
-    setGoogleError(null);
+    setGoogleNotice(null);
     try {
       const res = await runGoogleDriveSync({ passphrase: googlePassphrase.trim() });
       if (res.ok && res.restoredFromCloud) {
         pushToast({
-          title: 'Journal restored from Google Drive',
-          description: 'Welcome back — all your synchronized progress is ready.',
+          title: 'Welcome back!',
+          description: 'Your saved Salah Journal progress has been restored on this device.',
         });
         onComplete();
-      } else if (res.error) {
-        setGoogleError(res.error);
+      } else {
+        setGoogleNotice(
+          'That recovery passphrase did not unlock your backup. Please double-check it and try again.'
+        );
       }
     } finally {
       setGoogleBusy(false);
     }
   };
-
-  useEffect(() => {
-    applyThemeToDocument(theme);
-  }, [theme]);
 
   const userAge = useMemo(
     () => (isValidDateKey(dateOfBirth) ? calculateAge(dateOfBirth, todayKey) : null),
@@ -195,12 +261,13 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   );
 
   const qazaStartDate = useMemo(() => {
+    if (!enabledModules.qaza) return todayKey;
     if (startOption === 'custom') {
       return isValidDateKey(customStartDate) ? customStartDate : '';
     }
     if (!isValidDateKey(dateOfBirth)) return '';
     return calculateQazaStartDate(dateOfBirth, startOption, undefined, todayKey);
-  }, [dateOfBirth, startOption, customStartDate, todayKey]);
+  }, [enabledModules.qaza, dateOfBirth, startOption, customStartDate, todayKey]);
 
   const resolvedMenstruationStart = useMemo(
     () =>
@@ -225,6 +292,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   );
 
   const effectiveExemptions = useMemo<ExemptionPeriod[]>(() => {
+    if (!enabledModules.qaza || !exemptionTrackingEnabled) return [];
     const list: ExemptionPeriod[] = [];
     if (enableMenstruationEstimate && resolvedMenstruationStart.startDate) {
       list.push({
@@ -247,6 +315,8 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
     }
     return list;
   }, [
+    enabledModules.qaza,
+    exemptionTrackingEnabled,
     enableMenstruationEstimate,
     resolvedMenstruationStart.startDate,
     mensPrecision,
@@ -259,7 +329,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   ]);
 
   const exemptionBreakdown = useMemo(() => {
-    if (!isValidDateKey(qazaStartDate) || qazaStartDate > yesterdayKey) {
+    if (!enabledModules.qaza || !isValidDateKey(qazaStartDate) || qazaStartDate > yesterdayKey) {
       return {
         totalUniqueExemptDays: 0,
         menstrualDays: 0,
@@ -274,11 +344,10 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
       effectiveExemptions,
       todayKey
     );
-  }, [qazaStartDate, yesterdayKey, effectiveExemptions, todayKey]);
+  }, [enabledModules.qaza, qazaStartDate, yesterdayKey, effectiveExemptions, todayKey]);
 
-  // Live automatic calculation from selected starting date through yesterday
   const estimationPreview = useMemo(() => {
-    if (!isValidDateKey(qazaStartDate)) {
+    if (!enabledModules.qaza || !isValidDateKey(qazaStartDate)) {
       return {
         totalHistoricalDays: 0,
         exemptDays: 0,
@@ -300,6 +369,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
       exemptions: effectiveExemptions,
     }).preview;
   }, [
+    enabledModules.qaza,
     qazaStartDate,
     todayKey,
     estimatedCompletedPercent,
@@ -373,7 +443,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
           category: 'postpartum',
           mode: 'range',
           isEstimated: false,
-          label: `Postpartum bleeding (Nifas)`,
+          label: 'Postpartum bleeding (Nifas)',
           startDate: nifasStart,
           endDate: nifasEnd,
           createdAt: new Date().toISOString(),
@@ -385,20 +455,41 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
   };
 
   const canProceed = () => {
-    if (step === 2) {
-      return name.trim().length > 0 && isValidDateKey(dateOfBirth) && dateOfBirth <= todayKey;
+    if (stepId === 'profile') {
+      return name.trim().length > 0;
     }
-    if (step === 3) {
-      return isValidDateKey(qazaStartDate) && qazaStartDate <= todayKey;
+    if (stepId === 'features') {
+      return anyModuleEnabled;
     }
-    if (step === 4) {
+    if (stepId === 'qaza-start') {
+      const hasValidDob =
+        startOption === 'custom'
+          ? !dateOfBirth || (isValidDateKey(dateOfBirth) && dateOfBirth <= todayKey)
+          : isValidDateKey(dateOfBirth) && dateOfBirth <= todayKey;
+      return hasValidDob && isValidDateKey(qazaStartDate) && qazaStartDate <= todayKey;
+    }
+    if (stepId === 'qaza-estimate') {
       return estimationConfirmed;
     }
     return true;
   };
 
+  const goNext = () => {
+    const nextIdx = currentStepIndex + 1;
+    if (nextIdx < activeSteps.length) {
+      setStepId(activeSteps[nextIdx]!);
+    }
+  };
+
+  const goBack = () => {
+    const prevIdx = currentStepIndex - 1;
+    if (prevIdx >= 0) {
+      setStepId(activeSteps[prevIdx]!);
+    }
+  };
+
   const handleFinish = async () => {
-    if (!isValidDateKey(qazaStartDate) || !isValidDateKey(dateOfBirth)) return;
+    if (!name.trim()) return;
     setSubmitting(true);
     try {
       const defaultGoal = createDefaultGoalSettings();
@@ -420,29 +511,34 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
 
       const { newlyUnlocked } = await completeOnboarding({
         name: name.trim(),
-        dateOfBirth,
+        dateOfBirth: isValidDateKey(dateOfBirth) ? dateOfBirth : '',
+        gender,
+        exemptionTrackingEnabled,
+        enabledModules,
         theme,
         qazaStartOption: startOption,
-        qazaStartDate,
-        todayDateKey: todayKey,
-        estimation: {
-          qazaStartDate,
-          todayDateKey: todayKey,
-          baseClassification: 'estimated-missed',
-          estimatedAlreadyCompletedPercent: estimatedCompletedPercent,
-          knownCompletedRanges: knownRanges,
-          knownAlreadyCompletedCounts: knownCounts,
-          exemptions: effectiveExemptions,
-        },
+        qazaStartDate: enabledModules.qaza ? qazaStartDate : todayKey,
+        estimation: enabledModules.qaza
+          ? {
+              qazaStartDate,
+              todayDateKey: todayKey,
+              baseClassification: 'estimated-missed',
+              estimatedAlreadyCompletedPercent: estimatedCompletedPercent,
+              knownCompletedRanges: knownRanges,
+              knownAlreadyCompletedCounts: knownCounts,
+              exemptions: effectiveExemptions,
+            }
+          : undefined,
         goalSettings,
+        todayDateKey: todayKey,
       });
 
       if (newlyUnlocked.length > 0) {
         enqueueCelebrations(newlyUnlocked);
       }
       pushToast({
-        title: `Welcome, ${name.trim()}`,
-        description: 'Your personal offline Salah Journal is ready.',
+        title: `Assalamu Alaikum, ${name.trim()}`,
+        description: 'Your personal Salah Journal is ready and saved locally.',
       });
       onComplete();
     } finally {
@@ -450,33 +546,41 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
     }
   };
 
+  const enabledFeatureNames = [
+    enabledModules.dailySalah && 'Daily Salah',
+    enabledModules.qaza && 'Qaza Prayers',
+    enabledModules.adhkar && 'Adhkar & Dhikr',
+    enabledModules.quran && 'Quran Reading',
+  ].filter(Boolean) as string[];
+
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] py-6 px-4 sm:px-6 lg:px-8 flex flex-col items-center justify-center safe-top safe-bottom">
       <div className="w-full max-w-3xl">
-        {/* Header Brand (no demo buttons — clean production onboarding for real users) */}
+        {/* Header Brand */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center border border-[var(--border-subtle)]">
               <ThemeMiniBadgeIcon theme={theme} className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl sm:text-3xl font-bold leading-none">Salah Journal</h1>
+              <h1 className="text-2xl sm:text-3xl font-bold leading-none">
+                Salah Journal
+              </h1>
               <p className="text-xs text-[var(--text-muted)] mt-1">
-                Private, offline-first Salah, Qaza, Adhkar &amp; Quran planner
+                A calm, private daily companion for worship and reflection
               </p>
             </div>
           </div>
         </div>
 
-        {/* Progress Stepper */}
+        {/* Dynamic Step Progress Indicator */}
         <div className="mb-6">
           <div className="flex items-center justify-between gap-1.5">
-            {STEP_LABELS.map((label, idx) => {
-              const num = idx + 1;
-              const active = num === step;
-              const done = num < step;
+            {activeSteps.map((sId, idx) => {
+              const active = idx === currentStepIndex;
+              const done = idx < currentStepIndex;
               return (
-                <div key={label} className="flex-1 flex flex-col items-center gap-1.5">
+                <div key={sId} className="flex-1 flex flex-col items-center gap-1.5">
                   <div
                     className={`w-full h-1.5 rounded-full transition-colors ${
                       done || active
@@ -491,14 +595,14 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                         : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    {num}. {label}
+                    {idx + 1}. {STEP_META[sId]}
                   </span>
                 </div>
               );
             })}
           </div>
           <p className="sm:hidden text-xs text-[var(--text-secondary)] mt-2 text-center font-medium">
-            Step {step} of {TOTAL_STEPS}: {STEP_LABELS[step - 1]}
+            Step {currentStepIndex + 1} of {activeSteps.length}: {STEP_META[stepId]}
           </p>
         </div>
 
@@ -506,156 +610,218 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
         <div className="journal-card p-5 sm:p-8 relative overflow-hidden">
           <ThemeCornerMotif
             theme={theme}
-            className="w-28 h-28 absolute -top-2 -right-2 opacity-35 sm:opacity-65"
+            className="w-28 h-28 absolute -top-2 -right-2 opacity-50 pointer-events-none"
           />
 
           <AnimatePresence mode="wait">
             <motion.div
-              key={step}
-              initial={{ opacity: 0, x: 10 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -10 }}
-              transition={{ duration: 0.16 }}
-              className="relative z-10"
+              key={stepId}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className="relative z-10 space-y-6"
             >
-              {/* STEP 1: THEME + OPTIONAL GOOGLE SIGN-IN */}
-              {step === 1 && (
-                <div className="space-y-5">
-                  {/* Optional Account Choice: Continue with Google OR Continue without an account */}
-                  <div className="journal-card-soft p-4 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold">
-                          Optional Cross-Device Sync
-                        </p>
-                        <p className="text-xs text-[var(--text-secondary)]">
-                          Sign in with Google to restore an existing encrypted journal from your personal Google Drive, or continue privately without an account.
-                        </p>
+              {/* STEP 1: WELCOME, GOOGLE SIGN-IN & THEME */}
+              {stepId === 'welcome' && (
+                <div className="space-y-6">
+                  <div>
+                    <h2 className="text-3xl sm:text-4xl font-bold">
+                      Welcome to Salah Journal
+                    </h2>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">
+                      Keep your prayers, Adhkar, and Quran reading private on this device — or connect Google to access your journal across devices.
+                    </p>
+                  </div>
+
+                  {/* Clean Returning-User Recovery Screen OR Welcome Sign-In Options */}
+                  {googleRestorePrompt?.hasRemoteBackup ? (
+                    <div className="journal-card-soft p-5 space-y-4 border border-[var(--accent-primary)]/40">
+                      <div className="flex items-start gap-3">
+                        <KeyRound className="w-5 h-5 text-[var(--accent-primary)] shrink-0 mt-0.5" />
+                        <div>
+                          <h3 className="text-xl font-bold">Restore Your Saved Journal</h3>
+                          <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5">
+                            We found your existing Salah Journal backup for{' '}
+                            <strong>{googleRestorePrompt.email}</strong>. Enter your recovery passphrase to restore all your progress and skip setup.
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-2 shrink-0">
+                      <label className="block text-xs">
+                        <span className="block font-semibold text-[var(--text-secondary)] mb-1">
+                          Recovery Passphrase
+                        </span>
+                        <input
+                          type="password"
+                          value={googlePassphrase}
+                          onChange={(e) => setGooglePassphrase(e.target.value)}
+                          placeholder="Enter your recovery passphrase"
+                          className="journal-input"
+                          autoFocus
+                        />
+                      </label>
+                      {googleNotice && (
+                        <p className="text-xs text-[var(--status-missed)]">{googleNotice}</p>
+                      )}
+                      <div className="flex flex-wrap gap-2.5">
                         <button
                           type="button"
                           disabled={googleBusy}
-                          onClick={handleContinueWithGoogle}
-                          className="btn-secondary !min-h-[40px] text-xs"
+                          onClick={handleRestoreFromGoogle}
+                          className="btn-primary"
                         >
-                          <Cloud className="w-4 h-4" />
-                          {googleBusy ? 'Connecting…' : 'Continue with Google'}
+                          <Check className="w-4 h-4" />
+                          {googleBusy ? 'Restoring…' : 'Restore My Journal'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGoogleRestorePrompt(null);
+                            setGoogleNotice(null);
+                          }}
+                          className="btn-ghost"
+                        >
+                          Start Fresh Instead
                         </button>
                       </div>
                     </div>
+                  ) : (
+                    <>
+                      <div className="journal-card-soft p-4 sm:p-5 space-y-3">
+                        <div className="flex flex-col sm:flex-row gap-2.5">
+                          <button
+                            type="button"
+                            disabled={googleBusy}
+                            onClick={handleContinueWithGoogle}
+                            className="btn-secondary flex-1"
+                          >
+                            <Cloud className="w-4 h-4" />
+                            {googleBusy ? 'Connecting…' : 'Continue with Google'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={goNext}
+                            className="btn-primary flex-1"
+                          >
+                            Continue without an account
+                            <ArrowRight className="w-4 h-4" />
+                          </button>
+                        </div>
 
-                    {googleRestorePrompt && (
-                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--accent-primary)] p-3 space-y-2 text-xs">
-                        <p className="font-semibold">
-                          Signed in as {googleRestorePrompt.email}
-                        </p>
-                        {googleRestorePrompt.hasRemoteBackup ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <KeyRound className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                            <input
-                              type="password"
-                              value={googlePassphrase}
-                              onChange={(e) => setGooglePassphrase(e.target.value)}
-                              placeholder="Enter your sync passphrase to restore"
-                              className="journal-input !w-auto flex-1 !min-h-[38px] text-xs"
-                            />
-                            <button
-                              type="button"
-                              disabled={googleBusy}
-                              onClick={handleRestoreFromGoogle}
-                              className="btn-primary !min-h-[38px] text-xs"
-                            >
-                              Restore My Journal
-                            </button>
-                          </div>
-                        ) : (
-                          <p className="text-[var(--text-secondary)]">
-                            No previous cloud backup found yet — continue below to set up your new journal and sync it afterward in Settings.
+                        {googleRestorePrompt && !googleRestorePrompt.hasRemoteBackup && (
+                          <p className="text-xs text-[var(--status-done)] font-medium">
+                            Signed in as <strong>{googleRestorePrompt.email}</strong>. Choose your favorite theme below and continue to set up your new journal.
+                          </p>
+                        )}
+                        {googleNotice && (
+                          <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-surface)] rounded-xl px-3 py-2 border border-[var(--border-subtle)]">
+                            {googleNotice}
                           </p>
                         )}
                       </div>
-                    )}
 
-                    {googleError && (
-                      <p className="text-xs text-[var(--status-missed)]">{googleError}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <h2 className="text-3xl font-bold">Choose Your Journal Theme</h2>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      Continue without an account anytime — pick a calm theme below and tap Continue.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {THEME_LIST.map((t) => {
-                      const selected = theme === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setTheme(t.id)}
-                          aria-pressed={selected}
-                          className={`text-left rounded-2xl p-4 border-2 transition-all cursor-pointer relative overflow-hidden ${
-                            selected
-                              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/50 shadow-sm'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-2.5">
-                              <span
-                                className="w-8 h-8 rounded-xl flex items-center justify-center border border-black/5"
-                                style={{ backgroundColor: t.swatches[1], color: t.swatches[3] }}
-                              >
-                                <ThemeMiniBadgeIcon theme={t.id} className="w-4 h-4" />
-                              </span>
-                              <div>
-                                <p className="font-semibold text-base">{t.name}</p>
-                                <p className="text-xs text-[var(--text-muted)]">{t.tagline}</p>
-                              </div>
-                            </div>
-                            {selected && (
-                              <span className="w-6 h-6 rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] flex items-center justify-center">
-                                <Check className="w-3.5 h-3.5" />
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-3">
-                            {t.description}
+                      {/* Theme Collection */}
+                      <div className="space-y-3">
+                        <div>
+                          <h3 className="text-xl font-bold">Choose Your Journal Theme</h3>
+                          <p className="text-xs text-[var(--text-muted)]">
+                            You can switch themes anytime later without affecting your data.
                           </p>
-                          <div className="flex items-center gap-2">
-                            {t.swatches.map((hex, i) => (
-                              <span
-                                key={i}
-                                className="w-7 h-7 rounded-full border border-black/10"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                            <span className="ml-auto text-[11px] text-[var(--text-muted)]">
-                              {t.motifLabel}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          {THEME_LIST.map((t) => {
+                            const selected = theme === t.id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => setTheme(t.id)}
+                                className={`text-left rounded-2xl p-4 border-2 transition-all cursor-pointer relative overflow-hidden ${
+                                  selected
+                                    ? 'border-[var(--accent-primary)] shadow-md scale-[1.01]'
+                                    : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                                }`}
+                                style={{ backgroundColor: t.swatches[0] }}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p
+                                      className="font-journal text-2xl font-bold leading-tight"
+                                      style={{ color: t.swatches[3] }}
+                                    >
+                                      {t.name}
+                                    </p>
+                                    <p
+                                      className="text-xs font-medium mt-0.5 opacity-85"
+                                      style={{ color: t.swatches[3] }}
+                                    >
+                                      {t.tagline}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                                    style={{
+                                      backgroundColor: selected ? t.swatches[3] : t.swatches[1],
+                                      color: selected ? '#fff' : t.swatches[3],
+                                    }}
+                                  >
+                                    {selected ? (
+                                      <Check className="w-4 h-4" />
+                                    ) : (
+                                      <ThemeMiniBadgeIcon theme={t.id} className="w-4 h-4" />
+                                    )}
+                                  </span>
+                                </div>
+                                <div
+                                  className="mt-3 rounded-xl p-2.5 border flex items-center justify-between"
+                                  style={{
+                                    backgroundColor: '#ffffff',
+                                    borderColor: t.swatches[1],
+                                  }}
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    {[1, 2, 3, 4, 5].map((i) => (
+                                      <span
+                                        key={i}
+                                        className="w-2.5 h-2.5 rounded-full"
+                                        style={{
+                                          backgroundColor: i <= 3 ? t.swatches[3] : 'transparent',
+                                          border: `1.5px solid ${t.swatches[3]}`,
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
+                                  <span
+                                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                                    style={{
+                                      backgroundColor: t.swatches[1],
+                                      color: t.swatches[3],
+                                    }}
+                                  >
+                                    Preview
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
-              {/* STEP 2: PERSONAL PROFILE */}
-              {step === 2 && (
+              {/* STEP 2: PROFILE PERSONALIZATION (Name + Gender — No DOB unless Qaza is enabled!) */}
+              {stepId === 'profile' && (
                 <div className="space-y-5">
                   <div>
-                    <h2 className="text-3xl font-bold">About You</h2>
+                    <h2 className="text-3xl font-bold">Tell Us About You</h2>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      Enter your name and date of birth so we can calculate your prayer timeline privately on this device.
+                      Personalize your greeting and relevant features. Everything can be changed later in Settings.
                     </p>
                   </div>
 
-                  <div className="space-y-4 max-w-lg">
+                  <div className="space-y-4">
                     <div>
                       <label htmlFor="onb-name" className="block text-sm font-medium mb-1.5">
                         Your Name
@@ -671,100 +837,269 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                       />
                     </div>
 
-                    <DatePickerInput
-                      id="onb-dob"
-                      label="Date of Birth"
-                      value={dateOfBirth}
-                      min="1920-01-01"
-                      max={todayKey}
-                      onChange={setDateOfBirth}
-                      required
-                    />
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">Gender</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {(
+                          [
+                            {
+                              id: 'female',
+                              label: 'Female',
+                              desc: 'Includes menstrual & postpartum exemption tools',
+                            },
+                            {
+                              id: 'male',
+                              label: 'Male',
+                              desc: 'Hides menstrual & postpartum features',
+                            },
+                            {
+                              id: 'prefer-not-to-say',
+                              label: 'Prefer not to say',
+                              desc: 'Optional exemption tools available below',
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const selected = gender === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => handleSelectGender(opt.id)}
+                              className={`text-left rounded-2xl p-3.5 border-2 transition-all cursor-pointer ${
+                                selected
+                                  ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/55'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                              }`}
+                            >
+                              <p className="font-semibold text-sm">{opt.label}</p>
+                              <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                                {opt.desc}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                    {userAge !== null && isValidDateKey(dateOfBirth) && dateOfBirth <= todayKey && (
-                      <div className="journal-card-soft p-4 flex items-center gap-3">
-                        <Calendar className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
-                        <div className="text-sm">
-                          <p className="font-medium">
-                            Current age: <span className="font-rounded font-bold">{userAge} years old</span>
-                          </p>
+                    {gender === 'prefer-not-to-say' && (
+                      <div className="journal-card-soft p-3.5 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">Enable prayer exemption tracking</p>
                           <p className="text-xs text-[var(--text-muted)]">
-                            Born {formatShortDate(dateOfBirth)}
+                            Optionally show menstrual and postpartum exemption tools.
                           </p>
                         </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={exemptionTrackingEnabled}
+                          aria-label="Enable prayer exemption tracking"
+                          onClick={() => setExemptionTrackingEnabled((v) => !v)}
+                          className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                            exemptionTrackingEnabled
+                              ? 'bg-[var(--accent-primary)]'
+                              : 'bg-[var(--border-strong)]'
+                          }`}
+                        >
+                          <span
+                            className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                              exemptionTrackingEnabled ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
                       </div>
                     )}
 
                     <div className="flex items-start gap-2.5 text-xs text-[var(--text-muted)] pt-1">
                       <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[var(--accent-primary)]" />
                       <span>
-                        100% private. Everything saves automatically to your device only — no account or cloud server.
+                        Stored locally on your device, and protected with encryption if you choose to connect Google later.
                       </span>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* STEP 3: QAZA STARTING DATE */}
-              {step === 3 && (
+              {/* STEP 3: OPTIONAL TRACKING FEATURES */}
+              {stepId === 'features' && (
                 <div className="space-y-5">
                   <div>
-                    <h2 className="text-3xl font-bold">When Would You Like to Start Counting?</h2>
+                    <h2 className="text-3xl font-bold">What Would You Like to Track?</h2>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      Choose the starting date for your missed prayer count. We will automatically count the calendar days between this date and yesterday.
+                      Choose the features that fit your daily routine. You can change these anytime in Settings without losing your history.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3">
-                    {[
-                      {
-                        id: 'age7' as const,
-                        title: 'Start from my 7th birthday',
-                        date: isValidDateKey(dateOfBirth)
-                          ? calculateQazaStartDate(dateOfBirth, 'age7', undefined, todayKey)
-                          : '',
-                      },
-                      {
-                        id: 'age10' as const,
-                        title: 'Start from my 10th birthday',
-                        date: isValidDateKey(dateOfBirth)
-                          ? calculateQazaStartDate(dateOfBirth, 'age10', undefined, todayKey)
-                          : '',
-                      },
-                      {
-                        id: 'custom' as const,
-                        title: 'Choose a custom starting date',
-                        date: customStartDate,
-                      },
-                    ].map((opt) => {
-                      const active = startOption === opt.id;
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(
+                      [
+                        {
+                          key: 'dailySalah',
+                          title: 'Daily Salah',
+                          desc: 'Track your five daily prayers with one tap and gentle daily reviews.',
+                          icon: CalendarCheck2,
+                        },
+                        {
+                          key: 'qaza',
+                          title: 'Qaza Prayers',
+                          desc: 'Estimate past missed prayers, plan a comfortable pace, and track recovery.',
+                          icon: BookOpen,
+                        },
+                        {
+                          key: 'adhkar',
+                          title: 'Adhkar & Dhikr',
+                          desc: 'Authentic morning, evening, and after-Salah Adhkar plus custom Tasbih.',
+                          icon: BookMarked,
+                        },
+                        {
+                          key: 'quran',
+                          title: 'Quran Reading',
+                          desc: 'Complete Quran reader with Tajweed, Tafsir, audio, and daily Ayah goals.',
+                          icon: BookOpenText,
+                        },
+                      ] as const
+                    ).map((mod) => {
+                      const active = enabledModules[mod.key];
+                      const Icon = mod.icon;
+                      return (
+                        <button
+                          key={mod.key}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={active}
+                          onClick={() => handleToggleModule(mod.key)}
+                          className={`text-left rounded-2xl p-4 border-2 transition-all cursor-pointer flex items-start gap-3 ${
+                            active
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/50'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] opacity-75'
+                          }`}
+                        >
+                          <div
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                              active
+                                ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                                : 'bg-[var(--bg-surface-alt)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            <Icon className="w-5 h-5" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-semibold text-sm">{mod.title}</p>
+                              <span
+                                className={`w-5 h-5 rounded-full flex items-center justify-center border ${
+                                  active
+                                    ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-white'
+                                    : 'border-[var(--border-strong)]'
+                                }`}
+                              >
+                                {active && <Check className="w-3 h-3" />}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                              {mod.desc}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {!anyModuleEnabled && (
+                    <p className="text-xs text-[var(--status-missed)]">
+                      Please select at least one feature to continue.
+                    </p>
+                  )}
+
+                  {!enabledModules.qaza && anyModuleEnabled && (
+                    <div className="journal-card-soft p-3.5 text-xs text-[var(--text-secondary)] flex items-start gap-2">
+                      <Info className="w-4 h-4 text-[var(--accent-primary)] shrink-0 mt-0.5" />
+                      <span>
+                        Since Qaza prayers is turned off, we&apos;ll skip Qaza setup and take you straight to your personalized dashboard. You can enable Qaza tracking anytime in Settings.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* CONDITIONAL QAZA STEP A: DATE OF BIRTH & STARTING DATE */}
+              {stepId === 'qaza-start' && (
+                <div className="space-y-5">
+                  <div>
+                    <h2 className="text-3xl font-bold">When Should Your Qaza Tracking Begin?</h2>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">
+                      Enter your date of birth to calculate from age 7 or age 10, or choose any custom date.
+                    </p>
+                  </div>
+
+                  <DatePickerInput
+                    id="onb-dob"
+                    label="Date of Birth"
+                    value={dateOfBirth}
+                    min="1920-01-01"
+                    max={todayKey}
+                    onChange={setDateOfBirth}
+                    required={startOption !== 'custom'}
+                  />
+
+                  {userAge !== null && isValidDateKey(dateOfBirth) && dateOfBirth <= todayKey && (
+                    <div className="journal-card-soft p-3.5 flex items-center gap-3 text-sm">
+                      <Calendar className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                      <span>
+                        Current age: <strong className="font-rounded">{userAge} years old</strong> ({formatShortDate(dateOfBirth)})
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5">
+                    {(
+                      [
+                        {
+                          id: 'age7',
+                          title: 'Start tracking from my 7th birthday',
+                          desc: isValidDateKey(dateOfBirth)
+                            ? `Calculated start date: ${formatShortDate(calculateQazaStartDate(dateOfBirth, 'age7', undefined, todayKey))}`
+                            : 'Select your date of birth above to calculate',
+                        },
+                        {
+                          id: 'age10',
+                          title: 'Start tracking from my 10th birthday',
+                          desc: isValidDateKey(dateOfBirth)
+                            ? `Calculated start date: ${formatShortDate(calculateQazaStartDate(dateOfBirth, 'age10', undefined, todayKey))}`
+                            : 'Select your date of birth above to calculate',
+                        },
+                        {
+                          id: 'custom',
+                          title: 'Choose a custom starting date',
+                          desc: 'Pick any specific date you want your Qaza journal to begin from.',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = startOption === opt.id;
                       return (
                         <button
                           key={opt.id}
                           type="button"
                           onClick={() => setStartOption(opt.id)}
-                          className={`text-left p-4 rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                            active
+                          className={`w-full text-left rounded-2xl p-4 border-2 transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                            selected
                               ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/50'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
                           }`}
                         >
                           <div>
                             <p className="font-semibold text-sm sm:text-base">{opt.title}</p>
-                            {opt.id !== 'custom' && opt.date && (
-                              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                                Starting date: <strong>{formatShortDate(opt.date)}</strong>
-                              </p>
-                            )}
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{opt.desc}</p>
                           </div>
                           <span
-                            className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                              active
-                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              selected
+                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
                                 : 'border-[var(--border-strong)]'
                             }`}
                           >
-                            {active && <Check className="w-3.5 h-3.5" />}
+                            {selected && <Check className="w-3 h-3" />}
                           </span>
                         </button>
                       );
@@ -772,38 +1107,38 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                   </div>
 
                   {startOption === 'custom' && (
-                    <div className="max-w-xs">
+                    <div className="journal-card-soft p-4">
                       <DatePickerInput
                         id="onb-custom-start"
                         label="Custom Starting Date"
                         value={customStartDate}
                         max={todayKey}
                         onChange={setCustomStartDate}
+                        required
                       />
                     </div>
                   )}
 
-                  <div className="journal-card-soft p-4 flex items-start gap-3">
-                    <Info className="w-5 h-5 text-[var(--accent-primary)] shrink-0 mt-0.5" />
-                    <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                      <strong>Personal tracking note:</strong> Selecting age 7, age 10, or a custom date is simply a personal starting point for your journal, not a religious ruling about when Salah becomes obligatory.
+                  <div className="rounded-2xl bg-[var(--accent-warm-soft)] border border-[var(--border-subtle)] p-4 flex items-start gap-3 text-xs sm:text-sm text-[var(--text-secondary)]">
+                    <Info className="w-4 h-4 text-[var(--accent-warm)] shrink-0 mt-0.5" />
+                    <p>
+                      The selected age or date is purely a <strong>personal tracking assumption</strong> to help organize your journal — not a religious ruling about when Salah becomes obligatory.
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* STEP 4: CALCULATE YOUR MISSED PRAYERS */}
-              {step === 4 && (
+              {/* CONDITIONAL QAZA STEP B: CALCULATE MISSED PRAYERS & EXEMPTIONS */}
+              {stepId === 'qaza-estimate' && (
                 <div className="space-y-5">
                   <div>
                     <h2 className="text-3xl font-bold">Calculate Your Missed Prayers</h2>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      From <strong>{isValidDateKey(qazaStartDate) ? formatShortDate(qazaStartDate) : 'your start date'}</strong> through yesterday, there are{' '}
-                      <strong>{estimationPreview.totalHistoricalDays.toLocaleString()} full prayer days</strong> ({(estimationPreview.totalHistoricalDays * 5).toLocaleString()} individual prayers). Adjust below for prayers you already completed or exempt periods.
+                      Based on <strong>{formatShortDate(qazaStartDate)}</strong> through yesterday, here is your starting balance before any adjustments.
                     </p>
                   </div>
 
-                  {/* Simplified 4-Metric Summary (Full Days vs Individual Prayers) */}
+                  {/* Simplified 4-Card Summary */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="journal-card-soft p-3.5 text-center">
                       <p className="text-[11px] font-medium text-[var(--text-muted)]">Total Prayer Days</p>
@@ -853,364 +1188,364 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                     ))}
                   </div>
 
-                  {/* Redesigned Historical Exemptions: "Adjust your missed prayer estimate" */}
-                  <div className="journal-card-soft p-4 sm:p-5 space-y-4">
-                    <div>
-                      <h3 className="text-xl font-bold flex items-center gap-2">
-                        <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
-                        Adjust your missed prayer estimate
-                      </h3>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                        Optionally exclude historical days when prayers were not obligatory. Stored locally on your device, and protected with client-side encryption if you enable optional Google Drive sync.
-                      </p>
-                    </div>
-
-                    {/* Toggle 1: Menstruation (disabled by default) */}
-                    <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold">Menstruation</p>
-                          <p className="text-xs text-[var(--text-muted)]">
-                            Automatically estimate historical menstrual days without entering every cycle manually.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={enableMenstruationEstimate}
-                          aria-label="Menstruation historical exemption"
-                          onClick={() => {
-                            const next = !enableMenstruationEstimate;
-                            setEnableMenstruationEstimate(next);
-                            if (next && !mensExactDate && qazaStartDate) {
-                              setMensExactDate(qazaStartDate);
-                              setMensApproxYear(getYearOfDateKey(qazaStartDate));
-                            }
-                          }}
-                          className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
-                            enableMenstruationEstimate
-                              ? 'bg-[var(--accent-primary)]'
-                              : 'bg-[var(--border-strong)]'
-                          }`}
-                        >
-                          <span
-                            className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
-                              enableMenstruationEstimate ? 'translate-x-5' : 'translate-x-0'
-                            }`}
-                          />
-                        </button>
+                  {/* Historical Exemptions Section — ONLY shown when exemptionTrackingEnabled is true! */}
+                  {exemptionTrackingEnabled && (
+                    <div className="journal-card-soft p-4 sm:p-5 space-y-4">
+                      <div>
+                        <h3 className="text-xl font-bold flex items-center gap-2">
+                          <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
+                          Adjust your missed prayer estimate
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                          Optionally exclude historical days when prayers were not obligatory. Stored locally on your device, and protected with encryption if you enable optional Google sync.
+                        </p>
                       </div>
 
-                      {enableMenstruationEstimate && (
-                        <div className="space-y-3.5 pt-2 border-t border-[var(--border-subtle)]">
-                          <div className="space-y-2">
-                            <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                              First menstrual period
+                      {/* Toggle 1: Menstruation */}
+                      <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold">Menstruation</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                              Automatically estimate historical menstrual days without entering every cycle manually.
                             </p>
-                            <div className="inline-flex flex-wrap gap-1.5 rounded-xl bg-[var(--bg-surface-alt)] p-1 border border-[var(--border-subtle)] text-xs">
-                              {(
-                                [
-                                  { id: 'age', label: 'Approximate age' },
-                                  { id: 'month-year', label: 'Month & year' },
-                                  { id: 'exact', label: 'Exact date' },
-                                ] as const
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => setMensPrecision(opt.id)}
-                                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
-                                    mensPrecision === opt.id
-                                      ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
-                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={enableMenstruationEstimate}
+                            aria-label="Menstruation historical exemption"
+                            onClick={() => {
+                              const next = !enableMenstruationEstimate;
+                              setEnableMenstruationEstimate(next);
+                              if (next && !mensExactDate && qazaStartDate) {
+                                setMensExactDate(qazaStartDate);
+                                setMensApproxYear(getYearOfDateKey(qazaStartDate));
+                              }
+                            }}
+                            className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                              enableMenstruationEstimate
+                                ? 'bg-[var(--accent-primary)]'
+                                : 'bg-[var(--border-strong)]'
+                            }`}
+                          >
+                            <span
+                              className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                                enableMenstruationEstimate ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {enableMenstruationEstimate && (
+                          <div className="space-y-3.5 pt-2 border-t border-[var(--border-subtle)]">
+                            <div className="space-y-2">
+                              <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                                First menstrual period
+                              </p>
+                              <div className="inline-flex flex-wrap gap-1.5 rounded-xl bg-[var(--bg-surface-alt)] p-1 border border-[var(--border-subtle)] text-xs">
+                                {(
+                                  [
+                                    { id: 'age', label: 'Approximate age' },
+                                    { id: 'month-year', label: 'Month & year' },
+                                    { id: 'exact', label: 'Exact date' },
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => setMensPrecision(opt.id)}
+                                    className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                                      mensPrecision === opt.id
+                                        ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {mensPrecision === 'exact' && (
+                                <DatePickerInput
+                                  label="Exact first period date"
+                                  value={mensExactDate}
+                                  min={dateOfBirth || '1920-01-01'}
+                                  max={yesterdayKey}
+                                  onChange={setMensExactDate}
+                                />
+                              )}
+
+                              {mensPrecision === 'month-year' && (
+                                <div className="grid grid-cols-2 gap-2.5">
+                                  <label className="text-xs">
+                                    <span className="block text-[var(--text-muted)] mb-1">Month</span>
+                                    <select
+                                      aria-label="First period approximate month"
+                                      value={mensApproxMonth}
+                                      onChange={(e) => setMensApproxMonth(Number(e.target.value))}
+                                      className="journal-input !min-h-[42px] text-sm"
+                                    >
+                                      {[
+                                        'January', 'February', 'March', 'April', 'May', 'June',
+                                        'July', 'August', 'September', 'October', 'November', 'December',
+                                      ].map((mName, idx) => (
+                                        <option key={mName} value={idx + 1}>{mName}</option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  <label className="text-xs">
+                                    <span className="block text-[var(--text-muted)] mb-1">Year</span>
+                                    <select
+                                      aria-label="First period approximate year"
+                                      value={mensApproxYear}
+                                      onChange={(e) => setMensApproxYear(Number(e.target.value))}
+                                      className="journal-input !min-h-[42px] text-sm"
+                                    >
+                                      {Array.from(
+                                        {
+                                          length: Math.max(
+                                            1,
+                                            getYearOfDateKey(yesterdayKey) -
+                                              (isValidDateKey(dateOfBirth)
+                                                ? getYearOfDateKey(dateOfBirth) + 7
+                                                : 1940) +
+                                              1
+                                          ),
+                                        },
+                                        (_, i) => getYearOfDateKey(yesterdayKey) - i
+                                      ).map((yr) => (
+                                        <option key={yr} value={yr}>{yr}</option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                </div>
+                              )}
+
+                              {mensPrecision === 'age' && (
+                                <label className="block text-xs max-w-[200px]">
+                                  <span className="block text-[var(--text-muted)] mb-1">
+                                    Approximate age (years)
+                                  </span>
+                                  <input
+                                    type="number"
+                                    aria-label="Approximate age at first menstrual period"
+                                    min={7}
+                                    max={60}
+                                    value={mensApproxAge}
+                                    onChange={(e) =>
+                                      setMensApproxAge(
+                                        Math.max(7, Math.min(60, Number(e.target.value) || 12))
+                                      )
+                                    }
+                                    className="journal-input !min-h-[42px] text-sm"
+                                  />
+                                </label>
+                              )}
+
+                              {resolvedMenstruationStart.disclosure && (
+                                <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--accent-soft)]/50 rounded-xl px-3 py-2 flex items-start gap-2">
+                                  <Info className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5" />
+                                  <span>{resolvedMenstruationStart.disclosure}</span>
+                                </p>
+                              )}
                             </div>
 
-                            {mensPrecision === 'exact' && (
-                              <DatePickerInput
-                                label="Exact first period date"
-                                value={mensExactDate}
-                                min={dateOfBirth || '1920-01-01'}
-                                max={yesterdayKey}
-                                onChange={setMensExactDate}
-                              />
-                            )}
-
-                            {mensPrecision === 'month-year' && (
-                              <div className="grid grid-cols-2 gap-2.5">
-                                <label className="text-xs">
-                                  <span className="block text-[var(--text-muted)] mb-1">Month</span>
-                                  <select
-                                    aria-label="First period approximate month"
-                                    value={mensApproxMonth}
-                                    onChange={(e) => setMensApproxMonth(Number(e.target.value))}
-                                    className="journal-input !min-h-[42px] text-sm"
-                                  >
-                                    {[
-                                      'January', 'February', 'March', 'April', 'May', 'June',
-                                      'July', 'August', 'September', 'October', 'November', 'December',
-                                    ].map((mName, idx) => (
-                                      <option key={mName} value={idx + 1}>
-                                        {mName}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </label>
-                                <label className="text-xs">
-                                  <span className="block text-[var(--text-muted)] mb-1">Year</span>
-                                  <select
-                                    aria-label="First period approximate year"
-                                    value={mensApproxYear}
-                                    onChange={(e) => setMensApproxYear(Number(e.target.value))}
-                                    className="journal-input !min-h-[42px] text-sm"
-                                  >
-                                    {Array.from(
-                                      {
-                                        length: Math.max(
-                                          1,
-                                          getYearOfDateKey(yesterdayKey) -
-                                            (isValidDateKey(dateOfBirth)
-                                              ? getYearOfDateKey(dateOfBirth) + 7
-                                              : 1940) +
-                                            1
-                                        ),
-                                      },
-                                      (_, i) => getYearOfDateKey(yesterdayKey) - i
-                                    ).map((yr) => (
-                                      <option key={yr} value={yr}>
-                                        {yr}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </label>
-                              </div>
-                            )}
-
-                            {mensPrecision === 'age' && (
-                              <label className="block text-xs max-w-[200px]">
-                                <span className="block text-[var(--text-muted)] mb-1">
-                                  Approximate age (years)
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <label className="text-xs">
+                                <span className="block text-[var(--text-primary)] font-medium mb-1">
+                                  Average menstrual bleeding duration (days)
                                 </span>
                                 <input
                                   type="number"
-                                  aria-label="Approximate age at first menstrual period"
-                                  min={7}
-                                  max={60}
-                                  value={mensApproxAge}
+                                  min={1}
+                                  max={15}
+                                  value={mensDurationDays}
                                   onChange={(e) =>
-                                    setMensApproxAge(
-                                      Math.max(7, Math.min(60, Number(e.target.value) || 12))
+                                    setMensDurationDays(
+                                      Math.max(1, Math.min(15, Number(e.target.value) || 6))
                                     )
                                   }
                                   className="journal-input !min-h-[42px] text-sm"
                                 />
                               </label>
-                            )}
+                              <label className="text-xs">
+                                <span className="block text-[var(--text-primary)] font-medium mb-1">
+                                  Average menstrual cycle length (days)
+                                </span>
+                                <input
+                                  type="number"
+                                  min={20}
+                                  max={45}
+                                  value={mensCycleLenDays}
+                                  onChange={(e) =>
+                                    setMensCycleLenDays(
+                                      Math.max(20, Math.min(45, Number(e.target.value) || 28))
+                                    )
+                                  }
+                                  className="journal-input !min-h-[42px] text-sm"
+                                />
+                              </label>
+                            </div>
 
-                            {resolvedMenstruationStart.disclosure && (
-                              <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--accent-soft)]/50 rounded-xl px-3 py-2 flex items-start gap-2">
-                                <Info className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5" />
-                                <span>{resolvedMenstruationStart.disclosure}</span>
-                              </p>
-                            )}
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              Estimated historical menstrual days: <strong>{exemptionBreakdown.menstrualDays.toLocaleString()}</strong>. Historical estimates do not create future exemptions.
+                            </p>
                           </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <label className="text-xs">
-                              <span className="block text-[var(--text-primary)] font-medium mb-1">
-                                Average menstrual bleeding duration (days)
-                              </span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={15}
-                                value={mensDurationDays}
-                                onChange={(e) =>
-                                  setMensDurationDays(
-                                    Math.max(1, Math.min(15, Number(e.target.value) || 6))
-                                  )
-                                }
-                                className="journal-input !min-h-[42px] text-sm"
-                              />
-                            </label>
-                            <label className="text-xs">
-                              <span className="block text-[var(--text-primary)] font-medium mb-1">
-                                Average menstrual cycle length (days)
-                              </span>
-                              <input
-                                type="number"
-                                min={20}
-                                max={45}
-                                value={mensCycleLenDays}
-                                onChange={(e) =>
-                                  setMensCycleLenDays(
-                                    Math.max(20, Math.min(45, Number(e.target.value) || 28))
-                                  )
-                                }
-                                className="journal-input !min-h-[42px] text-sm"
-                              />
-                            </label>
-                          </div>
-
-                          <p className="text-[11px] text-[var(--text-muted)]">
-                            Estimated historical menstrual days: <strong>{exemptionBreakdown.menstrualDays.toLocaleString()}</strong>. Historical estimates do not create future exemptions — ongoing menstruation is tracked with the daily toggle.
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Toggle 2: Postpartum bleeding (Nifas) (disabled by default) */}
-                    <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold">Postpartum bleeding (Nifas)</p>
-                          <p className="text-xs text-[var(--text-muted)]">
-                            Enter your actual applicable postpartum start and end dates (no fixed duration assumed).
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={enablePostpartum}
-                          aria-label="Postpartum bleeding (Nifas) exemption"
-                          onClick={() => setEnablePostpartum((v) => !v)}
-                          className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
-                            enablePostpartum
-                              ? 'bg-[var(--accent-primary)]'
-                              : 'bg-[var(--border-strong)]'
-                          }`}
-                        >
-                          <span
-                            className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
-                              enablePostpartum ? 'translate-x-5' : 'translate-x-0'
-                            }`}
-                          />
-                        </button>
+                        )}
                       </div>
 
-                      {enablePostpartum && (
-                        <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <DatePickerInput
-                              label="Start date"
-                              value={nifasStart}
-                              min={qazaStartDate || undefined}
-                              max={yesterdayKey}
-                              onChange={setNifasStart}
-                            />
-                            <DatePickerInput
-                              label="End date"
-                              value={nifasEnd}
-                              min={nifasStart || qazaStartDate || undefined}
-                              max={yesterdayKey}
-                              onChange={setNifasEnd}
-                            />
+                      {/* Toggle 2: Postpartum bleeding (Nifas) */}
+                      <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold">Postpartum bleeding (Nifas)</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                              Enter your actual applicable postpartum start and end dates (no fixed duration assumed).
+                            </p>
                           </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={enablePostpartum}
+                            aria-label="Postpartum bleeding (Nifas) exemption"
+                            onClick={() => setEnablePostpartum((v) => !v)}
+                            className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                              enablePostpartum
+                                ? 'bg-[var(--accent-primary)]'
+                                : 'bg-[var(--border-strong)]'
+                            }`}
+                          >
+                            <span
+                              className={`block w-5 h-5 rounded-full bg-white shadow transition-transform mx-1 ${
+                                enablePostpartum ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
 
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={savePostpartumPeriod}
-                              disabled={!isValidDateKey(nifasStart) || !isValidDateKey(nifasEnd) || nifasEnd < nifasStart}
-                              className="btn-secondary text-xs"
-                            >
-                              <Plus className="w-4 h-4" />
-                              {editingNifasId
-                                ? 'Save postpartum period'
-                                : postpartumPeriods.length > 0
-                                  ? 'Add another postpartum period'
-                                  : 'Add postpartum period'}
-                            </button>
-                            {editingNifasId && (
+                        {enablePostpartum && (
+                          <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <DatePickerInput
+                                label="Start date"
+                                value={nifasStart}
+                                min={qazaStartDate || undefined}
+                                max={yesterdayKey}
+                                onChange={setNifasStart}
+                              />
+                              <DatePickerInput
+                                label="End date"
+                                value={nifasEnd}
+                                min={nifasStart || qazaStartDate || undefined}
+                                max={yesterdayKey}
+                                onChange={setNifasEnd}
+                              />
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingNifasId(null);
-                                  setNifasStart('');
-                                  setNifasEnd('');
-                                }}
-                                className="btn-ghost text-xs"
+                                onClick={savePostpartumPeriod}
+                                disabled={
+                                  !isValidDateKey(nifasStart) ||
+                                  !isValidDateKey(nifasEnd) ||
+                                  nifasEnd < nifasStart
+                                }
+                                className="btn-secondary text-xs"
                               >
-                                Cancel
+                                <Plus className="w-4 h-4" />
+                                {editingNifasId
+                                  ? 'Save postpartum period'
+                                  : postpartumPeriods.length > 0
+                                    ? 'Add another postpartum period'
+                                    : 'Add postpartum period'}
                               </button>
+                              {editingNifasId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingNifasId(null);
+                                    setNifasStart('');
+                                    setNifasEnd('');
+                                  }}
+                                  className="btn-ghost text-xs"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
+
+                            {postpartumPeriods.length > 0 && (
+                              <div className="space-y-2 pt-1">
+                                {postpartumPeriods.map((p, idx) => (
+                                  <div
+                                    key={p.id}
+                                    className="rounded-xl bg-[var(--bg-surface-alt)] border border-[var(--border-subtle)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                  >
+                                    <div>
+                                      <span className="font-semibold">Postpartum #{idx + 1}</span>{' '}
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold">
+                                        Confirmed
+                                      </span>
+                                      <p className="text-[var(--text-secondary)] mt-0.5">
+                                        {formatDayMonthYear(p.startDate)} →{' '}
+                                        {formatDayMonthYear(p.endDate || p.startDate)}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingNifasId(p.id);
+                                          setNifasStart(p.startDate);
+                                          setNifasEnd(p.endDate || p.startDate);
+                                        }}
+                                        aria-label={`Edit postpartum period ${idx + 1}`}
+                                        className="btn-ghost !min-h-[32px] !px-2 text-xs"
+                                      >
+                                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPostpartumPeriods((prev) =>
+                                            prev.filter((x) => x.id !== p.id)
+                                          )
+                                        }
+                                        aria-label={`Remove postpartum period ${idx + 1}`}
+                                        className="btn-ghost !min-h-[32px] !px-2 text-[var(--status-missed)] text-xs"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
                             )}
                           </div>
+                        )}
+                      </div>
 
-                          {postpartumPeriods.length > 0 && (
-                            <div className="space-y-2 pt-1">
-                              {postpartumPeriods.map((p, idx) => (
-                                <div
-                                  key={p.id}
-                                  className="rounded-xl bg-[var(--bg-surface-alt)] border border-[var(--border-subtle)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-semibold">
-                                      Postpartum #{idx + 1}
-                                    </span>{' '}
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold">
-                                      Confirmed
-                                    </span>
-                                    <p className="text-[var(--text-secondary)] mt-0.5">
-                                      {formatDayMonthYear(p.startDate)} → {formatDayMonthYear(p.endDate || p.startDate)}
-                                    </p>
-                                  </div>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingNifasId(p.id);
-                                        setNifasStart(p.startDate);
-                                        setNifasEnd(p.endDate || p.startDate);
-                                      }}
-                                      aria-label={`Edit postpartum period ${idx + 1}`}
-                                      className="btn-ghost !min-h-[32px] !px-2 text-xs"
-                                    >
-                                      <Edit3 className="w-3.5 h-3.5" /> Edit
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPostpartumPeriods((prev) =>
-                                          prev.filter((x) => x.id !== p.id)
-                                        )
-                                      }
-                                      aria-label={`Remove postpartum period ${idx + 1}`}
-                                      className="btn-ghost !min-h-[32px] !px-2 text-[var(--status-missed)] text-xs"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" /> Remove
-                                    </button>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
+                      {exemptionBreakdown.totalUniqueExemptDays > 0 && (
+                        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+                          Combined unique exempt days excluded:{' '}
+                          <strong className="text-[var(--text-primary)]">
+                            {exemptionBreakdown.totalUniqueExemptDays.toLocaleString()} days
+                          </strong>{' '}
+                          ({(exemptionBreakdown.totalUniqueExemptDays * 5).toLocaleString()} prayers)
+                          {exemptionBreakdown.overlapDays > 0 && (
+                            <span>
+                              {' '}— including {exemptionBreakdown.overlapDays.toLocaleString()} overlapping day
+                              {exemptionBreakdown.overlapDays === 1 ? '' : 's'} counted once.
+                            </span>
                           )}
                         </div>
                       )}
                     </div>
+                  )}
 
-                    {/* Combined Unique Exempt Days Disclosure (No Double Counting!) */}
-                    {exemptionBreakdown.totalUniqueExemptDays > 0 && (
-                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-                        Combined unique exempt days excluded:{' '}
-                        <strong className="text-[var(--text-primary)]">
-                          {exemptionBreakdown.totalUniqueExemptDays.toLocaleString()} days
-                        </strong>{' '}
-                        ({(exemptionBreakdown.totalUniqueExemptDays * 5).toLocaleString()} prayers)
-                        {exemptionBreakdown.overlapDays > 0 && (
-                          <span>
-                            {' '}— including {exemptionBreakdown.overlapDays.toLocaleString()} overlapping day
-                            {exemptionBreakdown.overlapDays === 1 ? '' : 's'} counted once.
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Advanced Historical Completion Adjustments (hidden unless requested!) */}
+                  {/* Collapsible Advanced Historical Completion Adjustments */}
                   <div className="journal-card-soft p-4 space-y-3">
                     <button
                       type="button"
@@ -1247,11 +1582,6 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                             onChange={(e) => setEstimatedCompletedPercent(Number(e.target.value))}
                             className="w-full accent-[var(--accent-primary)]"
                           />
-                          <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-                            <span>0% (count all days)</span>
-                            <span>50% prayed</span>
-                            <span>100% prayed</span>
-                          </div>
                         </div>
 
                         <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
@@ -1337,7 +1667,7 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                     )}
                   </div>
 
-                  {/* Explicit Confirmation */}
+                  {/* Confirmation Checkbox */}
                   <label className="flex items-start gap-2.5 text-sm cursor-pointer rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4">
                     <input
                       id="onb-confirm-estimate"
@@ -1355,260 +1685,248 @@ export const OnboardingFlow: React.FC<{ onComplete: () => void }> = ({
                 </div>
               )}
 
-              {/* STEP 5: GOAL PACE SELECTION (Immediate Y/M/D + Completion Date + Per-Prayer Distribution!) */}
-              {step === 5 && (
+              {/* CONDITIONAL QAZA STEP C: GOAL PACE SELECTION */}
+              {stepId === 'qaza-pace' && (
                 <div className="space-y-5">
                   <div>
                     <h2 className="text-3xl font-bold">Choose Your Qaza Pace</h2>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      Current daily Salah always comes first. Select a pace to see your exact estimated completion timeline right away.
+                      Current daily Salah always comes first. Select a comfortable pace to see your estimated timeline right away.
                     </p>
                   </div>
 
-                  {/* Live Immediate Projection Preview Banner */}
-                  <div className="rounded-2xl border border-[var(--accent-primary)] bg-[var(--accent-soft)]/50 p-4 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
-                          Selected Pace: {activeStep5Plan.title}
-                        </p>
-                        <p className="font-rounded font-bold text-xl mt-0.5">
-                          {activeStep5Plan.dailyExtraTarget} extra prayers daily
-                        </p>
-                      </div>
-                      <div className="sm:text-right">
-                        <p className="text-xs text-[var(--text-muted)]">Estimated Completion</p>
-                        <p className="font-rounded font-bold text-sm sm:text-base text-[var(--text-primary)]">
-                          {activeStep5Plan.isComplete
-                            ? 'All Clear'
-                            : formatDurationEstimate(
-                                activeStep5Plan.estimatedYears,
-                                activeStep5Plan.estimatedMonths,
-                                activeStep5Plan.estimatedDays,
-                                activeStep5Plan.estimatedRemainingDays
-                              )}
-                        </p>
-                        {activeStep5Plan.estimatedCompletionDate && !activeStep5Plan.isComplete && (
-                          <p className="text-xs text-[var(--text-secondary)]">
-                            Est. date: {formatShortDate(activeStep5Plan.estimatedCompletionDate)}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-1.5 text-center text-xs pt-2 border-t border-[var(--border-subtle)]">
-                      {PRAYER_TYPES.map((p) => (
-                        <div key={p} className="bg-[var(--bg-surface)] rounded-lg py-1.5">
-                          <span className="block text-[10px] text-[var(--text-muted)]">
-                            {PRAYER_LABELS[p]}
-                          </span>
-                          <span className="font-rounded font-bold text-[var(--accent-primary)]">
-                            {activeStep5Plan.suggestedDistribution[p]}/day
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-2.5">
                     {presetPlans.map((plan) => {
-                      const active = selectedPlanId === plan.planId;
+                      const selected = selectedPlanId === plan.planId;
                       return (
                         <button
                           key={plan.planId}
                           type="button"
                           onClick={() => setSelectedPlanId(plan.planId)}
-                          className={`text-left p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                            active
-                              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/45'
+                          className={`w-full text-left rounded-2xl p-4 border-2 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                            selected
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/50'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
                           }`}
                         >
                           <div>
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-semibold text-sm sm:text-base">{plan.title}</span>
-                              {active && (
-                                <CheckCircle2 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                              )}
-                            </div>
-                            <p className="text-xs text-[var(--text-secondary)] mt-1">
-                              {plan.subtitle}
+                            <p className="font-semibold text-base flex items-center gap-2">
+                              <Compass className="w-4 h-4 text-[var(--accent-primary)]" />
+                              {plan.title}
+                            </p>
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{plan.subtitle}</p>
+                            <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                              {plan.dailyExtraTarget} extra prayers daily
                             </p>
                           </div>
-                          <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] space-y-1">
-                            <p className="font-rounded font-bold text-lg text-[var(--accent-primary)]">
-                              +{plan.dailyExtraTarget} / day
+                          <div className="sm:text-right">
+                            <p className="font-rounded font-bold text-sm text-[var(--accent-primary)]">
+                              {plan.isComplete
+                                ? 'No Qaza remaining'
+                                : formatDurationEstimate(
+                                    plan.estimatedYears,
+                                    plan.estimatedMonths,
+                                    plan.estimatedDays,
+                                    plan.estimatedRemainingDays
+                                  )}
                             </p>
-                            <p className="text-xs text-[var(--text-muted)] leading-snug">
-                              {formatDurationEstimate(
-                                plan.estimatedYears,
-                                plan.estimatedMonths,
-                                plan.estimatedDays,
-                                plan.estimatedRemainingDays
-                              )}
-                            </p>
+                            {plan.estimatedCompletionDate && !plan.isComplete && (
+                              <p className="text-[11px] text-[var(--text-muted)]">
+                                Est. {formatShortDate(plan.estimatedCompletionDate)}
+                              </p>
+                            )}
                           </div>
                         </button>
                       );
                     })}
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div
-                      onClick={() => setSelectedPlanId('custom')}
-                      className={`text-left p-4 rounded-2xl border-2 cursor-pointer ${
+                      className={`rounded-2xl p-4 border-2 transition-all ${
                         selectedPlanId === 'custom'
                           ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/45'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
                       }`}
                     >
-                      <p className="font-semibold text-sm flex items-center gap-2">
-                        <Compass className="w-4 h-4 text-[var(--accent-primary)]" />
-                        Custom daily prayers
-                      </p>
-                      <div className="mt-3 flex items-center gap-2">
-                        <input
-                          type="number"
-                          aria-label="Custom daily extra Qaza prayers"
-                          min={1}
-                          max={60}
-                          value={customDailyTarget}
-                          onFocus={() => setSelectedPlanId('custom')}
-                          onChange={(e) => {
-                            setSelectedPlanId('custom');
-                            setCustomDailyTarget(
-                              Math.max(1, Math.min(60, Number(e.target.value) || 1))
-                            );
-                          }}
-                          className="journal-input !w-24 !min-h-[40px] text-sm"
-                        />
-                        <span className="text-xs text-[var(--text-secondary)]">
-                          extra prayers / day
-                        </span>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlanId('custom')}
+                          className="text-left cursor-pointer"
+                        >
+                          <p className="font-semibold text-base">Custom Daily Extra Prayers</p>
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            Choose any exact number of extra Qaza prayers per day.
+                          </p>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            aria-label="Custom daily Qaza target"
+                            min={1}
+                            max={50}
+                            value={customDailyTarget}
+                            onFocus={() => setSelectedPlanId('custom')}
+                            onChange={(e) => {
+                              setSelectedPlanId('custom');
+                              setCustomDailyTarget(Math.max(1, Math.min(50, Number(e.target.value) || 1)));
+                            }}
+                            className="w-20 journal-input !min-h-[40px] text-center font-rounded font-bold"
+                          />
+                          <span className="text-xs text-[var(--text-muted)]">/ day</span>
+                        </div>
                       </div>
+                      {selectedPlanId === 'custom' && (
+                        <p className="text-xs text-[var(--accent-primary)] font-semibold mt-2">
+                          Estimated completion:{' '}
+                          {formatDurationEstimate(
+                            customPreviewPlan.estimatedYears,
+                            customPreviewPlan.estimatedMonths,
+                            customPreviewPlan.estimatedDays,
+                            customPreviewPlan.estimatedRemainingDays
+                          )}
+                          {customPreviewPlan.estimatedCompletionDate
+                            ? ` (${formatShortDate(customPreviewPlan.estimatedCompletionDate)})`
+                            : ''}
+                        </p>
+                      )}
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setSelectedPlanId('later')}
-                      className={`text-left p-4 rounded-2xl border-2 cursor-pointer ${
+                      className={`w-full text-left rounded-2xl p-3.5 border-2 transition-all cursor-pointer ${
                         selectedPlanId === 'later'
-                          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/45'
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/50'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
                       }`}
                     >
-                      <p className="font-semibold text-sm">Configure my goal later</p>
-                      <p className="text-xs text-[var(--text-secondary)] mt-1">
-                        Start gently (+2/day) and customize anytime inside Qaza Journal.
+                      <p className="font-semibold text-sm">Configure a goal later</p>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Start with a gentle default and customize anytime in Goal Planner.
                       </p>
                     </button>
+                  </div>
+
+                  {/* Live Recommended Breakdown */}
+                  <div className="journal-card-soft p-4 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        Selected Pace Summary (Estimate)
+                      </span>
+                      <span className="font-rounded font-bold text-[var(--accent-primary)]">
+                        {activeStep5Plan.dailyExtraTarget} extra prayers / day
+                      </span>
+                    </div>
+                    <p className="text-[var(--text-secondary)]">
+                      Remaining duration:{' '}
+                      <strong>
+                        {formatDurationEstimate(
+                          activeStep5Plan.estimatedYears,
+                          activeStep5Plan.estimatedMonths,
+                          activeStep5Plan.estimatedDays,
+                          activeStep5Plan.estimatedRemainingDays
+                        )}
+                      </strong>
+                      {activeStep5Plan.estimatedCompletionDate
+                        ? ` · Est. completion ${formatShortDate(activeStep5Plan.estimatedCompletionDate)}`
+                        : ''}
+                    </p>
                   </div>
                 </div>
               )}
 
-              {/* STEP 6: CONFIRMATION */}
-              {step === 6 && (
+              {/* FINAL STEP: CONFIRMATION */}
+              {stepId === 'confirm' && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="text-center space-y-2">
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center">
+                      <CheckCircle2 className="w-8 h-8" />
+                    </div>
                     <h2 className="text-3xl font-bold">
                       Assalamu Alaikum, {name.trim() || 'Friend'}
                     </h2>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      Review your starting journal summary. Everything saves automatically to your device.
+                    <p className="text-sm text-[var(--text-secondary)] max-w-lg mx-auto">
+                      Your personalized journal is ready. Every tap saves automatically on this device.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="journal-card-soft p-4 space-y-2 text-sm">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Journal Details
-                      </p>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-secondary)]">Name</span>
-                        <span className="font-semibold">{name.trim()}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-secondary)]">Age</span>
-                        <span className="font-semibold">{userAge ?? '—'} years</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-secondary)]">Theme</span>
-                        <span className="font-semibold capitalize">
-                          {theme.replace('-', ' ')}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--text-secondary)]">Historical Period</span>
-                        <span className="font-semibold">
-                          {isValidDateKey(qazaStartDate) ? formatShortDate(qazaStartDate) : '—'} → Today
-                        </span>
-                      </div>
+                  <div className="journal-card-soft p-5 space-y-3 text-sm">
+                    <div className="flex justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                      <span className="text-[var(--text-muted)]">Selected Theme</span>
+                      <span className="font-semibold capitalize">{theme.replace('-', ' ')}</span>
                     </div>
-
-                    <div className="journal-card-soft p-4 space-y-2 text-sm">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Starting Qaza Balance
-                      </p>
-                      <p className="font-rounded text-2xl font-bold text-[var(--accent-primary)]">
-                        {remainingFullDaysPreview.toLocaleString()} full prayer days
-                      </p>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {estimationPreview.estimatedMissedSlots.toLocaleString()} individual prayers remaining
-                      </p>
-                      <div className="grid grid-cols-5 gap-1 pt-2 text-center text-xs">
-                        {PRAYER_TYPES.map((p) => (
-                          <div key={p} className="bg-[var(--bg-surface)] rounded-lg py-1.5">
-                            <p className="text-[10px] text-[var(--text-muted)]">
-                              {PRAYER_LABELS[p]}
-                            </p>
-                            <p className="font-rounded font-bold">
-                              {estimationPreview.estimatedMissedByPrayer[p].toLocaleString()}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
+                    <div className="flex justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                      <span className="text-[var(--text-muted)]">Tracking Features</span>
+                      <span className="font-semibold text-right">
+                        {enabledFeatureNames.join(', ')}
+                      </span>
                     </div>
+                    {enabledModules.qaza && (
+                      <>
+                        <div className="flex justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                          <span className="text-[var(--text-muted)]">Qaza Start Date</span>
+                          <span className="font-semibold">{formatShortDate(qazaStartDate)}</span>
+                        </div>
+                        <div className="flex justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                          <span className="text-[var(--text-muted)]">Estimated Starting Qaza</span>
+                          <span className="font-rounded font-bold text-[var(--accent-primary)]">
+                            {remainingFullDaysPreview.toLocaleString()} full days ({estimationPreview.estimatedMissedSlots.toLocaleString()} prayers)
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-[var(--text-muted)]">Qaza Pace</span>
+                          <span className="font-semibold">
+                            {activeStep5Plan.dailyExtraTarget} / day (
+                            {formatDurationEstimate(
+                              activeStep5Plan.estimatedYears,
+                              activeStep5Plan.estimatedMonths,
+                              activeStep5Plan.estimatedDays,
+                              activeStep5Plan.estimatedRemainingDays
+                            )}
+                            )
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
             </motion.div>
           </AnimatePresence>
 
-          {/* Footer Navigation Controls */}
-          <div className="mt-8 pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
-            {step > 1 ? (
-              <button
-                type="button"
-                onClick={() => setStep((s) => Math.max(1, s - 1))}
-                className="btn-ghost"
-              >
-                <ArrowLeft className="w-4 h-4" /> Back
-              </button>
-            ) : (
-              <div />
-            )}
+          {/* Footer Navigation Buttons */}
+          {!googleRestorePrompt?.hasRemoteBackup && (
+            <div className="flex items-center justify-between gap-3 mt-8 pt-5 border-t border-[var(--border-subtle)]">
+              {currentStepIndex > 0 ? (
+                <button type="button" onClick={goBack} className="btn-ghost">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+              ) : (
+                <div />
+              )}
 
-            {step < TOTAL_STEPS ? (
-              <button
-                type="button"
-                onClick={() => setStep((s) => Math.min(TOTAL_STEPS, s + 1))}
-                disabled={!canProceed()}
-                className="btn-primary"
-              >
-                Continue <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleFinish}
-                disabled={submitting}
-                className="btn-primary"
-              >
-                <Sparkles className="w-4 h-4" />
-                {submitting ? 'Creating Journal…' : 'Open My Salah Journal'}
-              </button>
-            )}
-          </div>
+              {stepId !== 'confirm' ? (
+                <button
+                  type="button"
+                  disabled={!canProceed()}
+                  onClick={goNext}
+                  className="btn-primary"
+                >
+                  Continue <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleFinish}
+                  className="btn-primary min-w-[190px]"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {submitting ? 'Setting up…' : 'Open My Salah Journal'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

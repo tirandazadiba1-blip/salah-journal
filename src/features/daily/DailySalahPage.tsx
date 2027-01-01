@@ -77,8 +77,10 @@ const STATUS_META: Record<
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const DailySalahPage: React.FC = () => {
-  const { months, activeMenstruation, todayKey } = useJournalOverview();
+  const { profile, months, activeMenstruation, todayKey } = useJournalOverview();
   const { enqueueCelebrations, pushToast } = useAppStore();
+  const qazaEnabled = profile?.enabledModules?.qaza ?? true;
+  const exemptionEnabled = profile?.exemptionTrackingEnabled ?? true;
 
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [historyTab, setHistoryTab] = useState<'week' | 'month'>('week');
@@ -163,12 +165,16 @@ export const DailySalahPage: React.FC = () => {
     if (status === 'missed') {
       pushToast({
         title: `${PRAYER_LABELS[prayer]} marked missed`,
-        description: 'Added +1 to your Qaza backlog automatically.',
+        description: qazaEnabled
+          ? 'Added +1 to your Qaza backlog automatically.'
+          : 'Recorded in your daily Salah history.',
       });
     } else if (prevStatus === 'missed') {
       pushToast({
         title: `${PRAYER_LABELS[prayer]} updated to ${status}`,
-        description: 'Removed from your Qaza backlog and recalculated balance.',
+        description: qazaEnabled
+          ? 'Removed from your Qaza backlog and recalculated balance.'
+          : 'Daily Salah history updated.',
       });
     }
 
@@ -297,7 +303,8 @@ export const DailySalahPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Single One-Tap Menstruation Toggle (replaces per-prayer Exempt buttons!) */}
+      {/* Single One-Tap Menstruation Toggle (shown only when exemption tracking is enabled!) */}
+      {exemptionEnabled && (
       <section
         className={`journal-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
           activeMenstruation
@@ -361,6 +368,7 @@ export const DailySalahPage: React.FC = () => {
           <span>{activeMenstruation ? 'On' : 'Off'}</span>
         </button>
       </section>
+      )}
 
       {/* End-of-Day Review Banner for Unresolved Past Days */}
       {unresolvedDays.length > 0 && (

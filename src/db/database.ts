@@ -1,30 +1,31 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type {
-  AdhkarDailyLog,
-  AdhkarFavorite,
-  AppMetadata,
-  BalanceSnapshot,
-  CustomDhikrItem,
-  CustomDhikrLog,
-  EarnedAchievement,
-  ExemptionPeriod,
-  GoalSettings,
-  HistoricalAdjustment,
-  PrayerMonthRecord,
-  QazaTransaction,
-  QuranAyahProgress,
-  QuranBookmark,
-  QuranCacheEntry,
-  QuranFavoriteSurah,
-  QuranListeningLog,
-  QuranReaderSettings,
-  QuranSession,
-  UserProfile,
-  XpTransaction,
+import {
+  DEFAULT_TRACKING_MODULES,
+  type AdhkarDailyLog,
+  type AdhkarFavorite,
+  type AppMetadata,
+  type BalanceSnapshot,
+  type CustomDhikrItem,
+  type CustomDhikrLog,
+  type EarnedAchievement,
+  type ExemptionPeriod,
+  type GoalSettings,
+  type HistoricalAdjustment,
+  type PrayerMonthRecord,
+  type QazaTransaction,
+  type QuranAyahProgress,
+  type QuranBookmark,
+  type QuranCacheEntry,
+  type QuranFavoriteSurah,
+  type QuranListeningLog,
+  type QuranReaderSettings,
+  type QuranSession,
+  type UserProfile,
+  type XpTransaction,
 } from '../domain/types';
 
-export const CURRENT_SCHEMA_VERSION = 4;
-export const APP_VERSION = '2.1.0';
+export const CURRENT_SCHEMA_VERSION = 5;
+export const APP_VERSION = '2.2.0';
 
 export function createDefaultQuranSettings(nowIso = new Date().toISOString()): QuranReaderSettings {
   return {
@@ -191,6 +192,50 @@ export class SalahJournalDatabase extends Dexie {
         if (!existing) {
           await qSettings.put(createDefaultQuranSettings());
         }
+        const meta = tx.table<AppMetadata>('appMetadata');
+        await meta.put({
+          key: 'schemaVersion',
+          value: '4',
+        });
+      });
+
+    // Version 5: Add profile personalization (gender, exemptionTrackingEnabled, enabledModules)
+    // Preserves 100% of existing v1–v4 user records with all modules enabled by default!
+    this.version(5)
+      .stores({
+        profile: 'id',
+        prayerMonths: 'monthKey, year',
+        qazaTransactions: 'id, createdAt, dateKey, revertedAt',
+        exemptions: 'id, category, mode, startDate, isActive',
+        historicalAdjustments: 'id, createdAt, kind',
+        goalSettings: 'id',
+        earnedAchievements: 'id, unlockedAt',
+        balanceSnapshots: 'dateKey',
+        appMetadata: 'key',
+        adhkarLogs: 'id, dateKey, adhkarId, category',
+        adhkarFavorites: 'adhkarId',
+        customDhikr: 'id, createdAt',
+        customDhikrLogs: 'id, dateKey, dhikrId',
+        quranSessions: 'id, dateKey, status, createdAt',
+        xpTransactions: 'id, &sourceKey, dateKey, sourceType, createdAt',
+        quranProgress: 'ayahKey, surahNumber, juzNumber, lastReadDateKey, lastReadAt',
+        quranBookmarks: 'id, ayahKey, surahNumber, folder, createdAt',
+        quranFavoriteSurahs: 'surahNumber',
+        quranSettings: 'id',
+        quranCache: 'cacheKey, kind, updatedAt',
+        quranListeningLogs: 'id, dateKey, surahNumber, createdAt',
+      })
+      .upgrade(async (tx) => {
+        const profiles = tx.table<UserProfile>('profile');
+        await profiles.toCollection().modify((p) => {
+          if (!p.gender) p.gender = 'prefer-not-to-say';
+          if (typeof p.exemptionTrackingEnabled !== 'boolean') {
+            p.exemptionTrackingEnabled = true;
+          }
+          if (!p.enabledModules) {
+            p.enabledModules = { ...DEFAULT_TRACKING_MODULES };
+          }
+        });
         const meta = tx.table<AppMetadata>('appMetadata');
         await meta.put({
           key: 'schemaVersion',

@@ -33,7 +33,7 @@ A calm, ad-free, privacy-first digital journal for daily Salah tracking, Qaza re
 ## Technology Stack
 
 - **Frontend:** React 19, TypeScript (strict mode), Vite 6, Tailwind CSS v4
-- **Local Persistence & Sync:** IndexedDB via Dexie.js (schema v4 with safe v1 → v2 → v3 → v4 migrations), Web Crypto API (`AES-GCM-256` + `PBKDF2-SHA256`), Google Identity Services OAuth 2.0 + Drive v3 (`drive.file`)
+- **Local Persistence & Sync:** IndexedDB via Dexie.js (schema v5 with safe v1 → v2 → v3 → v4 → v5 migrations), Web Crypto API (`AES-GCM-256` + `PBKDF2-SHA256`), Google Identity Services OAuth 2.0 + Drive v3 (`drive.file`)
 - **State, Routing & Charts:** Zustand, React Router (`HashRouter`), Recharts, Lucide React, Motion (`motion/react`), locally bundled `@fontsource` fonts
 - **Dates & PWA:** `date-fns`, `vite-plugin-pwa` (Workbox offline app-shell caching)
 - **Testing & CI/CD:** Vitest, React Testing Library, `fake-indexeddb`, Playwright (Desktop Chrome, Desktop Edge, WebKit iPad Portrait, WebKit iPad Landscape, Mobile), GitHub Actions, GitHub Pages
@@ -49,11 +49,19 @@ npm install
 npm run dev
 ```
 
+### Optional Google Drive Sync Configuration (Maintainers)
+
+End users never enter OAuth credentials in the app. To enable **Continue with Google** / **Connect Google** for your deployment:
+
+1. Create a Google Cloud project, enable the **Google Drive API**, and create an **OAuth 2.0 Web Client ID** with your GitHub Pages origin (`https://<username>.github.io`) and local dev origin (`http://localhost:5173`) under Authorized JavaScript origins.
+2. Add the public OAuth Web Client ID as a GitHub Actions repository variable or secret named `VITE_GOOGLE_CLIENT_ID` (or in local `.env.local` as `VITE_GOOGLE_CLIENT_ID=...`). Never commit client secrets or personal tokens.
+3. If `VITE_GOOGLE_CLIENT_ID` is not set at build time, the app works 100% locally and displays a friendly unavailable notice instead of technical instructions.
+
 ### Run All Verification Checks
 
 ```bash
 npm run typecheck      # Strict TypeScript check
-npm test               # 29 Vitest unit & integration tests
+npm test               # 52 Vitest unit & integration tests
 npm run build          # Production PWA build + Workbox service worker
 npx playwright test    # 10 E2E & offline tests across Chrome, Edge, iPad & Mobile
 ```

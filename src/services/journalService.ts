@@ -1,5 +1,6 @@
 import { db, APP_VERSION, CURRENT_SCHEMA_VERSION } from '../db/database';
 import {
+  DEFAULT_TRACKING_MODULES,
   PRAYER_TYPES,
   createEmptyPrayerCounts,
   sumPrayerCounts,
@@ -15,8 +16,11 @@ import {
   type QazaTransaction,
   type SlotCode,
   type ThemeId,
+  type TrackingModules,
+  type UserGender,
   type UserProfile,
 } from '../domain/types';
+import { scheduleDebouncedSync } from './syncManager';
 import { XP_RULES } from '../domain/xpConfig';
 import {
   formatDateKey,
@@ -110,12 +114,15 @@ async function syncSnapshotAndAchievements(
 
 export interface OnboardingPayload {
   name: string;
-  dateOfBirth: string;
+  dateOfBirth?: string;
+  gender?: UserGender;
+  exemptionTrackingEnabled?: boolean;
+  enabledModules?: TrackingModules;
   theme: ThemeId;
-  qazaStartOption: QazaStartOption;
-  qazaStartDate: string;
-  estimation: HistoricalEstimationInput;
-  goalSettings: GoalSettings;
+  qazaStartOption?: QazaStartOption;
+  qazaStartDate?: string;
+  estimation?: HistoricalEstimationInput;
+  goalSettings?: GoalSettings;
   todayDateKey?: string;
 }
 
@@ -125,18 +132,52 @@ export async function completeOnboarding(
   const todayKey = payload.todayDateKey ?? getTodayDateKey();
   const nowIso = new Date().toISOString();
 
-  const { months, preview } = buildHistoricalMonths({
-    ...payload.estimation,
-    qazaStartDate: payload.qazaStartDate,
-    todayDateKey: todayKey,
-  });
+  const enabledModules: TrackingModules = payload.enabledModules ?? {
+    ...DEFAULT_TRACKING_MODULES,
+  };
+  const gender: UserGender = payload.gender ?? 'prefer-not-to-say';
+  const exemptionTrackingEnabled =
+    typeof payload.exemptionTrackingEnabled === 'boolean'
+      ? payload.exemptionTrackingEnabled
+      : gender === 'female';
+
+  const qazaEnabled = enabledModules.qaza;
+  const effectiveQazaStart =
+    qazaEnabled && payload.qazaStartDate ? payload.qazaStartDate : todayKey;
+
+  let months: PrayerMonthRecord[] = [];
+  let previewMissedSlots = 0;
+
+  if (qazaEnabled && payload.estimation) {
+    const built = buildHistoricalMonths({
+      ...payload.estimation,
+      qazaStartDate: effectiveQazaStart,
+      todayDateKey: todayKey,
+    });
+    months = built.months;
+    previewMissedSlots = built.preview.estimatedMissedSlots;
+  } else {
+    // Qaza tracking disabled: do NOT create any historical Qaza backlog!
+    // Initialize today's month cleanly with pending ('p') slots for today only.
+    const y = getYearOfDateKey(todayKey);
+    const m = getMonthOfDateKey(todayKey);
+    const day = getDayOfDateKey(todayKey);
+    let rec = createMonthRecord(y, m, 'u');
+    for (const p of PRAYER_TYPES) {
+      rec = setSlotCode(rec, day, p, 'p');
+    }
+    months = [rec];
+  }
 
   const profile: UserProfile = {
     id: 'primary',
     name: payload.name.trim(),
-    dateOfBirth: payload.dateOfBirth,
-    qazaStartOption: payload.qazaStartOption,
-    qazaStartDate: payload.qazaStartDate,
+    dateOfBirth: payload.dateOfBirth ?? '',
+    gender,
+    exemptionTrackingEnabled,
+    enabledModules,
+    qazaStartOption: payload.qazaStartOption ?? 'age10',
+    qazaStartDate: effectiveQazaStart,
     trackingStartDate: todayKey,
     theme: payload.theme,
     onboardingCompleted: true,
@@ -168,22 +209,24 @@ export async function completeOnboarding(
 
     await db.profile.put(profile);
     await db.prayerMonths.bulkPut(months);
-    if (payload.estimation.exemptions.length > 0) {
+    if (qazaEnabled && payload.estimation && payload.estimation.exemptions.length > 0) {
       await db.exemptions.bulkPut(payload.estimation.exemptions);
     }
     await db.goalSettings.put({
-      ...payload.goalSettings,
+      ...(payload.goalSettings ?? createDefaultGoalSettings()),
       id: 'primary',
       updatedAt: nowIso,
     });
-    await db.historicalAdjustments.put({
-      id: makeId('adj'),
-      createdAt: nowIso,
-      kind: 'initial-estimation',
-      summary: `Initial calculation from ${payload.qazaStartDate}: ${preview.estimatedMissedSlots.toLocaleString()} missed prayers.`,
-      deltaMissed: preview.estimatedMissedSlots,
-      deltaRecovered: 0,
-    });
+    if (qazaEnabled) {
+      await db.historicalAdjustments.put({
+        id: makeId('adj'),
+        createdAt: nowIso,
+        kind: 'initial-estimation',
+        summary: `Initial calculation from ${effectiveQazaStart}: ${previewMissedSlots.toLocaleString()} missed prayers.`,
+        deltaMissed: previewMissedSlots,
+        deltaRecovered: 0,
+      });
+    }
     await db.appMetadata.bulkPut([
       { key: 'schemaVersion', value: String(CURRENT_SCHEMA_VERSION) },
       { key: 'appVersion', value: APP_VERSION },
@@ -192,6 +235,7 @@ export async function completeOnboarding(
     newlyUnlocked = await syncSnapshotAndAchievements(todayKey, 0, 0);
   });
 
+  scheduleDebouncedSync();
   return { newlyUnlocked };
 }
 
@@ -1053,6 +1097,7 @@ export async function updateProfileFields(
     updatedAt: new Date().toISOString(),
   };
   await db.profile.put(updated);
+  scheduleDebouncedSync();
   return updated;
 }
 
