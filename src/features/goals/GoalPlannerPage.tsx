@@ -34,6 +34,7 @@ import {
   useJournalOverview,
 } from '../../hooks/useJournalData';
 import {
+  buildPlanRecommendation,
   calculatePerPrayerCustomPlan,
   calculateTargetDatePlan,
   calculateTimelineOption,
@@ -48,11 +49,13 @@ import {
   shiftDateKey,
   shiftDateKeyMonths,
 } from '../../utils/dates';
+import { DatePickerInput } from '../../components/ui/DatePickerInput';
 
-export const GoalPlannerPage: React.FC = () => {
+export const GoalPlannerPage: React.FC<{ embedded?: boolean }> = ({
+  embedded = false,
+}) => {
   const {
     profile,
-    months,
     summary,
     goalSettings,
     activeGoal,
@@ -97,6 +100,19 @@ export const GoalPlannerPage: React.FC = () => {
     [summary.outstandingByPrayer, todayKey]
   );
 
+  const customTotalPreview = useMemo(
+    () =>
+      buildPlanRecommendation(
+        'custom',
+        'Custom Daily Target',
+        'Your chosen extra Qaza prayers daily.',
+        Math.max(1, customTotal),
+        summary.outstandingByPrayer,
+        todayKey
+      ),
+    [customTotal, summary.outstandingByPrayer, todayKey]
+  );
+
   const customPerPrayerPlan = useMemo(
     () =>
       calculatePerPrayerCustomPlan(
@@ -135,8 +151,8 @@ export const GoalPlannerPage: React.FC = () => {
       targetYears: null,
     });
     pushToast({
-      title: 'Qaza goal updated',
-      description: `Switched to ${planId} pace (+${dailyTarget}/day estimate).`,
+      title: 'Qaza pace updated',
+      description: `Saved automatically (+${dailyTarget} extra prayers daily).`,
     });
   };
 
@@ -154,7 +170,7 @@ export const GoalPlannerPage: React.FC = () => {
     });
     pushToast({
       title: 'Custom Qaza plan saved',
-      description: `Your daily estimate is now +${effectiveDaily} Qaza/day.`,
+      description: `Daily target set to +${effectiveDaily} Qaza/day.`,
     });
   };
 
@@ -178,39 +194,27 @@ export const GoalPlannerPage: React.FC = () => {
     });
   };
 
-  // Charts Data
-  // 1. Recovery by Prayer Type
+  // Real-Data Charts (Zero fabricated placeholder data!)
   const byPrayerChartData = useMemo(
     () =>
       PRAYER_TYPES.map((p) => ({
         prayer: PRAYER_LABELS[p],
         Recovered: summary.recoveredByPrayer[p],
-        Outstanding: summary.outstandingByPrayer[p],
+        Remaining: summary.outstandingByPrayer[p],
       })),
     [summary]
   );
 
-  // 2. Balance & Recovery Over Time
   const balanceTrendData = useMemo(() => {
-    if (snapshots.length >= 2) {
-      return snapshots.slice(-30).map((s) => ({
-        date: s.dateKey.slice(5),
-        Outstanding: s.outstandingTotal,
-        Recovered: s.recoveredTotal,
-      }));
-    }
-    const starting = summary.totalOutstanding + summary.totalRecovered;
-    return [
-      { date: 'Start', Outstanding: starting, Recovered: 0 },
-      {
-        date: 'Today',
-        Outstanding: summary.totalOutstanding,
-        Recovered: summary.totalRecovered,
-      },
-    ];
-  }, [snapshots, summary]);
+    return snapshots.slice(-30).map((s) => ({
+      date: s.dateKey.slice(5),
+      RemainingPrayers: s.outstandingTotal,
+      RecoveredPrayers: s.recoveredTotal,
+      RemainingDays: s.remainingFullDays,
+      CompletedDays: s.completedFullDays,
+    }));
+  }, [snapshots]);
 
-  // 3. Planned vs Actual (last 7 days Qaza logged vs daily goal)
   const plannedVsActualData = useMemo(() => {
     const byDate = new Map<string, number>();
     for (const tx of transactions) {
@@ -222,20 +226,17 @@ export const GoalPlannerPage: React.FC = () => {
       const dk = shiftDateKey(todayKey, -i);
       rows.push({
         day: dk.slice(5),
-        Planned: activeGoal.dailyExtraTarget,
+        Goal: activeGoal.dailyExtraTarget,
         Actual: byDate.get(dk) ?? 0,
       });
     }
     return rows;
   }, [transactions, todayKey, activeGoal.dailyExtraTarget]);
 
-  // 4. Projected Completion Timeline (next 6 milestones)
   const projectionCurveData = useMemo(() => {
     const total = summary.totalOutstanding;
     const daily = Math.max(1, activeGoal.dailyExtraTarget);
-    if (total === 0) {
-      return [{ label: 'Now', ProjectedRemaining: 0 }];
-    }
+    if (total === 0) return [];
     const totalMonths = Math.max(1, Math.ceil(total / (daily * 30.4375)));
     const steps = Math.min(8, Math.max(4, totalMonths));
     const stepMonths = totalMonths / steps;
@@ -256,31 +257,23 @@ export const GoalPlannerPage: React.FC = () => {
     return rows;
   }, [summary.totalOutstanding, activeGoal.dailyExtraTarget, todayKey]);
 
-  // 5. Monthly Daily Salah Completion (last 6 months with data)
-  const monthlyDailyCompletionData = useMemo(() => {
-    return months.slice(-6).map((m) => ({
-      month: m.monthKey,
-      CompletedDaily: sumPrayerCounts(m.dailyDoneCounts),
-      RecoveredQaza: sumPrayerCounts(m.recoveredCounts),
-    }));
-  }, [months]);
+  const activeCustomPreview = usePerPrayer ? customPerPrayerPlan : customTotalPreview;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      {!embedded && (
         <div>
           <h1 className="text-3xl sm:text-4xl font-bold leading-tight flex items-center gap-2.5">
             <Compass className="w-7 h-7 text-[var(--accent-primary)] shrink-0" />
             Goal Planner &amp; Analytics
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Transparent, offline Qaza projections that automatically adapt as you log prayers or adjust history.
+            Transparent, offline Qaza projections that automatically update with every logged or missed prayer.
           </p>
         </div>
-      </div>
+      )}
 
-      {/* Active Plan Banner */}
+      {/* Active Plan Banner (Shows Y / M / D + Completion Date + Per-Prayer Distribution!) */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
@@ -290,19 +283,33 @@ export const GoalPlannerPage: React.FC = () => {
             <h2 className="text-2xl sm:text-3xl font-bold mt-2">
               {activeGoal.isComplete
                 ? 'Your tracked Qaza balance is completely clear!'
-                : `+${activeGoal.dailyExtraTarget} extra Qaza per day · Est. ${formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays)}`}
+                : `${activeGoal.dailyExtraTarget} extra prayers daily`}
             </h2>
-            <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
-              {activeGoal.isComplete
-                ? 'Alhamdulillah — continue nurturing your daily obligatory prayers.'
-                : `Estimated completion date: ${activeGoal.estimatedCompletionDate ? formatShortDate(activeGoal.estimatedCompletionDate) : '—'} · Weekly target: ${activeGoal.weeklyTarget} · Monthly target: ${activeGoal.monthlyTarget}`}
-            </p>
+            {!activeGoal.isComplete && (
+              <p className="text-sm text-[var(--text-secondary)] mt-1">
+                Estimated completion:{' '}
+                <strong>
+                  {formatDurationEstimate(
+                    activeGoal.estimatedYears,
+                    activeGoal.estimatedMonths,
+                    activeGoal.estimatedDays,
+                    activeGoal.estimatedRemainingDays
+                  )}
+                </strong>{' '}
+                (est.{' '}
+                <strong>
+                  {activeGoal.estimatedCompletionDate
+                    ? formatShortDate(activeGoal.estimatedCompletionDate)
+                    : '—'}
+                </strong>
+                ) · Weekly: {activeGoal.weeklyTarget} · Monthly: {activeGoal.monthlyTarget}
+              </p>
+            )}
           </div>
 
-          {/* Suggested Per-Prayer Distribution */}
           <div className="journal-card-soft p-3.5 min-w-[260px]">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-              Suggested Daily Distribution (by remaining balance)
+              Recommended Daily Prayers by Type
             </p>
             <div className="grid grid-cols-5 gap-1.5 text-center">
               {PRAYER_TYPES.map((p) => (
@@ -322,14 +329,14 @@ export const GoalPlannerPage: React.FC = () => {
         <div className="flex items-start gap-2 text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)]">
           <Info className="w-4 h-4 text-[var(--accent-primary)] shrink-0 mt-0.5" />
           <span>
-            All projections are calm <strong>estimates</strong> calculated locally from your actual remaining balance per prayer category. Current obligatory Salah always takes priority.
+            All projections are dynamic <strong>estimates</strong> calculated locally from your real remaining balance ({summary.remainingFullDays.toLocaleString()} full days / {summary.totalOutstanding.toLocaleString()} individual prayers).
           </span>
         </div>
       </section>
 
-      {/* Preset Plans */}
+      {/* Preset Pace Plans */}
       <section className="space-y-3">
-        <h2 className="text-2xl font-bold">Recommended Plans</h2>
+        <h2 className="text-2xl font-bold">Select Qaza Pace</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {presetPlans.map((plan) => {
             const isSelected = goalSettings?.planId === plan.planId;
@@ -343,40 +350,34 @@ export const GoalPlannerPage: React.FC = () => {
                 }`}
               >
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xl font-bold">{plan.title}</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xl font-bold leading-snug">{plan.title}</h3>
                     {isSelected && (
-                      <CheckCircle2 className="w-5 h-5 text-[var(--accent-primary)]" />
+                      <CheckCircle2 className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
                     )}
                   </div>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    {plan.subtitle}
-                  </p>
+                  <p className="text-xs text-[var(--text-secondary)]">{plan.subtitle}</p>
 
                   <div className="pt-2 space-y-1 text-xs">
                     <p className="font-rounded text-2xl font-bold text-[var(--accent-primary)]">
-                      +{plan.dailyExtraTarget} / day
+                      {plan.dailyExtraTarget} extra prayers daily
                     </p>
-                    <p className="text-[var(--text-secondary)]">
-                      Weekly: <strong>{plan.weeklyTarget}</strong> · Monthly:{' '}
-                      <strong>{plan.monthlyTarget}</strong>
+                    <p className="text-[var(--text-primary)] font-medium">
+                      Estimated completion:{' '}
+                      {formatDurationEstimate(
+                        plan.estimatedYears,
+                        plan.estimatedMonths,
+                        plan.estimatedDays,
+                        plan.estimatedRemainingDays
+                      )}
                     </p>
-                    <p className="text-[var(--text-muted)]">
-                      Estimate:{' '}
-                      <strong>
-                        {formatDurationEstimate(
-                          plan.estimatedYears,
-                          plan.estimatedMonths,
-                          plan.estimatedDays
-                        )}
-                      </strong>
-                      {plan.estimatedCompletionDate && !plan.isComplete
-                        ? ` (${formatShortDate(plan.estimatedCompletionDate)})`
-                        : ''}
-                    </p>
+                    {plan.estimatedCompletionDate && !plan.isComplete && (
+                      <p className="text-[var(--text-muted)]">
+                        Est. date: {formatShortDate(plan.estimatedCompletionDate)} · {plan.weeklyTarget}/wk
+                      </p>
+                    )}
                   </div>
 
-                  {/* Mini distribution */}
                   <div className="grid grid-cols-5 gap-1 pt-2 text-center text-[10px]">
                     {PRAYER_TYPES.map((p) => (
                       <div key={p} className="bg-[var(--bg-surface-alt)] rounded-lg py-1">
@@ -404,9 +405,8 @@ export const GoalPlannerPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Custom Daily Target & Target Completion Date */}
+      {/* Custom Target & Target Completion Date (Live Immediate Calculation + Fixed DatePicker!) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Custom Target Card */}
         <section className="journal-card p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
             <Sliders className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -426,7 +426,7 @@ export const GoalPlannerPage: React.FC = () => {
           {!usePerPrayer ? (
             <div className="space-y-2">
               <label htmlFor="custom-daily-total" className="block text-xs font-medium text-[var(--text-secondary)]">
-                Total extra Qaza prayers per day
+                Extra Qaza prayers per day
               </label>
               <input
                 id="custom-daily-total"
@@ -441,52 +441,62 @@ export const GoalPlannerPage: React.FC = () => {
               />
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {PRAYER_TYPES.map((p) => (
-                  <label key={p} className="text-xs">
-                    <span className="block text-[var(--text-muted)] mb-1">
-                      {PRAYER_LABELS[p]}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={20}
-                      value={perPrayerTargets[p]}
-                      onChange={(e) =>
-                        setPerPrayerTargets((prev) => ({
-                          ...prev,
-                          [p]: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
-                        }))
-                      }
-                      className="journal-input !min-h-[38px] text-center"
-                    />
-                  </label>
-                ))}
-              </div>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Combined daily target: <strong>{customPerPrayerPlan.dailyExtraTarget}</strong> ·
-                Est. completion:{' '}
-                <strong>
-                  {customPerPrayerPlan.estimatedCompletionDate
-                    ? formatShortDate(customPerPrayerPlan.estimatedCompletionDate)
-                    : '—'}
-                </strong>
-              </p>
-              {customPerPrayerPlan.uncoveredPrayers.length > 0 && (
-                <p className="text-xs text-[var(--accent-warm)]">
-                  Tip: {customPerPrayerPlan.uncoveredPrayers.join(', ')} still have remaining Qaza with a 0 daily target.
-                </p>
-              )}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {PRAYER_TYPES.map((p) => (
+                <label key={p} className="text-xs">
+                  <span className="block text-[var(--text-muted)] mb-1">
+                    {PRAYER_LABELS[p]}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={perPrayerTargets[p]}
+                    onChange={(e) =>
+                      setPerPrayerTargets((prev) => ({
+                        ...prev,
+                        [p]: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="journal-input !min-h-[40px] text-center"
+                  />
+                </label>
+              ))}
             </div>
           )}
+
+          {/* Immediate live projection preview */}
+          <div className="journal-card-soft p-3.5 text-xs space-y-1">
+            <p className="font-semibold text-sm">
+              {activeCustomPreview.dailyExtraTarget} extra prayers daily
+            </p>
+            <p className="text-[var(--text-secondary)]">
+              Estimated completion:{' '}
+              <strong>
+                {formatDurationEstimate(
+                  activeCustomPreview.estimatedYears,
+                  activeCustomPreview.estimatedMonths,
+                  activeCustomPreview.estimatedDays,
+                  activeCustomPreview.estimatedRemainingDays
+                )}
+              </strong>{' '}
+              {activeCustomPreview.estimatedCompletionDate && !activeCustomPreview.isComplete
+                ? `(${formatShortDate(activeCustomPreview.estimatedCompletionDate)})`
+                : ''}
+            </p>
+            <p className="text-[var(--text-muted)]">
+              Distribution:{' '}
+              {PRAYER_TYPES.map(
+                (p) => `${PRAYER_LABELS[p]} ${activeCustomPreview.suggestedDistribution[p]}`
+              ).join(' · ')}
+            </p>
+          </div>
 
           <button type="button" onClick={applyCustomPlan} className="btn-primary">
             Apply Custom Target
           </button>
         </section>
 
-        {/* Target Completion Date & Timeline Presets */}
         <section className="journal-card p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
             <CalendarClock className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -517,52 +527,154 @@ export const GoalPlannerPage: React.FC = () => {
             ))}
           </div>
 
-          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-            <label htmlFor="target-completion-date" className="block text-xs font-medium text-[var(--text-secondary)]">
-              Or pick a specific target date
-            </label>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <DatePickerInput
                 id="target-completion-date"
-                type="date"
+                label="Or choose a target completion date"
                 min={shiftDateKey(todayKey, 7)}
                 value={targetDate}
-                onChange={(e) => setTargetDate(e.target.value)}
-                className="journal-input !w-auto flex-1 min-w-[180px]"
+                onChange={setTargetDate}
               />
               <button
                 type="button"
                 onClick={() => applyTargetDatePlan(targetDate, null)}
-                className="btn-secondary"
+                className="btn-secondary w-full"
               >
                 Set Target Date
               </button>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              Requires approx. <strong>{customTargetDatePlan.exactDailyAverage} Qaza/day</strong>{' '}
-              ({customTargetDatePlan.weeklyTarget}/week).
+              Requires approx. <strong>{customTargetDatePlan.exactDailyAverage} Qaza/day</strong> (
+              {formatDurationEstimate(
+                customTargetDatePlan.estimatedYears,
+                customTargetDatePlan.estimatedMonths,
+                customTargetDatePlan.estimatedDays,
+                customTargetDatePlan.estimatedRemainingDays
+              )}
+              ).
               {customTargetDatePlan.isIntense &&
-                ' Consider a slightly longer timeline so your daily rhythm stays peaceful and sustainable.'}
+                ' Consider a slightly longer timeline so your daily rhythm stays sustainable.'}
             </p>
           </div>
         </section>
       </div>
 
-      {/* Progress & Analytics Charts (Section 12) */}
+      {/* Real-Data Progress Graphs (Section 10) */}
       <section className="space-y-4">
         <div className="flex items-center gap-2">
           <BarChart3 className="w-5 h-5 text-[var(--accent-primary)]" />
-          <h2 className="text-2xl font-bold">Progress &amp; Analytics</h2>
+          <h2 className="text-2xl font-bold">Real Progress Graphs</h2>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {/* Chart 1: Recovery by Prayer Type */}
+          {/* Graph 1: Remaining Full Prayer Days Over Time */}
           <div className="journal-card p-5">
-            <h3 className="text-xl font-bold">Recovery Progress by Prayer Type</h3>
+            <h3 className="text-xl font-bold">Remaining Prayer Days Over Time</h3>
             <p className="text-xs text-[var(--text-muted)] mb-4">
-              Recovered vs. remaining Qaza per prayer category
+              Decreases as full days are cleared and increases when current prayers are missed
             </p>
-            <div className="h-60 w-full min-w-0">
+            {balanceTrendData.length === 0 ? (
+              <div className="h-56 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
+                No historical snapshots recorded yet.
+              </div>
+            ) : (
+              <div className="h-56 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={balanceTrendData} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
+                    <Area
+                      type="monotone"
+                      dataKey="RemainingDays"
+                      name="Remaining Full Days"
+                      stroke={colors.accent}
+                      fill={colors.muted}
+                      fillOpacity={0.3}
+                      strokeWidth={2.2}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="CompletedDays"
+                      name="Completed Full Days"
+                      stroke={colors.primary}
+                      fill={colors.secondary}
+                      fillOpacity={0.35}
+                      strokeWidth={2.2}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          {/* Graph 2: Remaining & Recovered Individual Prayers Over Time */}
+          <div className="journal-card p-5">
+            <h3 className="text-xl font-bold">Total Remaining &amp; Recovered Qaza</h3>
+            <p className="text-xs text-[var(--text-muted)] mb-4">
+              Actual stored balance snapshots over time
+            </p>
+            {balanceTrendData.length === 0 ? (
+              <div className="h-56 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
+                Snapshots appear automatically as you record prayers.
+              </div>
+            ) : (
+              <div className="h-56 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={balanceTrendData} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
+                    <Area
+                      type="monotone"
+                      dataKey="RemainingPrayers"
+                      name="Remaining Prayers"
+                      stroke={colors.accent}
+                      fill={colors.muted}
+                      fillOpacity={0.25}
+                      strokeWidth={2}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="RecoveredPrayers"
+                      name="Recovered Prayers"
+                      stroke={colors.primary}
+                      fill={colors.secondary}
+                      fillOpacity={0.35}
+                      strokeWidth={2}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          {/* Graph 3: Remaining Balance by Prayer Type */}
+          <div className="journal-card p-5">
+            <h3 className="text-xl font-bold">Balance by Prayer Type</h3>
+            <p className="text-xs text-[var(--text-muted)] mb-4">
+              Recovered vs. remaining individual prayers for each Salah
+            </p>
+            <div className="h-56 w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={byPrayerChartData} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
@@ -578,61 +690,19 @@ export const GoalPlannerPage: React.FC = () => {
                   />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
                   <Bar dataKey="Recovered" fill={colors.primary} radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="Outstanding" fill={colors.secondary} radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Remaining" fill={colors.secondary} radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </div>
 
-          {/* Chart 2: Outstanding & Recovered Over Time */}
+          {/* Graph 4: Actual Progress vs Selected Goal (Last 7 Days) */}
           <div className="journal-card p-5">
-            <h3 className="text-xl font-bold">Outstanding Balance &amp; Recovery Trend</h3>
+            <h3 className="text-xl font-bold">Actual Progress vs. Daily Goal (7 Days)</h3>
             <p className="text-xs text-[var(--text-muted)] mb-4">
-              Reflects both recovered Qaza and any newly missed prayers accurately
+              Actual Qaza logged each day compared to your selected goal (+{activeGoal.dailyExtraTarget}/day)
             </p>
-            <div className="h-60 w-full min-w-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={balanceTrendData} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
-                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                  <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Area
-                    type="monotone"
-                    dataKey="Outstanding"
-                    stroke={colors.accent}
-                    fill={colors.muted}
-                    fillOpacity={0.28}
-                    strokeWidth={2}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="Recovered"
-                    stroke={colors.primary}
-                    fill={colors.secondary}
-                    fillOpacity={0.35}
-                    strokeWidth={2}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Chart 3: Planned vs Actual (Last 7 Days) */}
-          <div className="journal-card p-5">
-            <h3 className="text-xl font-bold">Planned vs. Actual Qaza (7 Days)</h3>
-            <p className="text-xs text-[var(--text-muted)] mb-4">
-              Daily Qaza logged compared to your active daily goal
-            </p>
-            <div className="h-60 w-full min-w-0">
+            <div className="h-56 w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={plannedVsActualData} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
@@ -647,73 +717,47 @@ export const GoalPlannerPage: React.FC = () => {
                     }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="Planned" fill={colors.muted} radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Goal" fill={colors.muted} radius={[6, 6, 0, 0]} />
                   <Bar dataKey="Actual" fill={colors.primary} radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </div>
 
-          {/* Chart 4: Projected Completion Timeline */}
-          <div className="journal-card p-5">
-            <h3 className="text-xl font-bold">Projected Completion Timeline (Estimate)</h3>
-            <p className="text-xs text-[var(--text-muted)] mb-4">
-              Estimated balance trajectory at +{activeGoal.dailyExtraTarget} Qaza/day
-            </p>
-            <div className="h-60 w-full min-w-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={projectionCurveData} margin={{ top: 5, right: 14, left: -10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                  <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="ProjectedRemaining"
-                    name="Est. Remaining Qaza"
-                    stroke={colors.primary}
-                    strokeWidth={2.6}
-                    dot={{ r: 3.5, fill: colors.primary }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
+          {/* Graph 5: Projected Completion Curve */}
+          {projectionCurveData.length > 0 && (
+            <div className="journal-card p-5 lg:col-span-2">
+              <h3 className="text-xl font-bold">Projected Completion Trajectory (Estimate)</h3>
+              <p className="text-xs text-[var(--text-muted)] mb-4">
+                Estimated remaining prayers at +{activeGoal.dailyExtraTarget}/day
+              </p>
+              <div className="h-52 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={projectionCurveData} margin={{ top: 5, right: 14, left: -10, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="ProjectedRemaining"
+                      name="Est. Remaining Qaza"
+                      stroke={colors.primary}
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5, fill: colors.primary }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
             </div>
-          </div>
-
-          {/* Chart 5: Monthly Completed Overview */}
-          <div className="journal-card p-5 lg:col-span-2">
-            <h3 className="text-xl font-bold">Monthly Prayer &amp; Qaza Summary</h3>
-            <p className="text-xs text-[var(--text-muted)] mb-4">
-              Completed daily prayers and recovered Qaza across recent journal months
-            </p>
-            <div className="h-56 w-full min-w-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthlyDailyCompletionData} margin={{ top: 5, right: 12, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
-                  <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                  <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="CompletedDaily" name="Daily Salah Completed" fill={colors.secondary} radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="RecoveredQaza" name="Qaza Recovered" fill={colors.primary} radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+          )}
         </div>
       </section>
     </div>

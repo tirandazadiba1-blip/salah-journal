@@ -1,4 +1,4 @@
-import { differenceInCalendarDays } from 'date-fns';
+import { differenceInCalendarDays, intervalToDuration } from 'date-fns';
 import {
   PRAYER_TYPES,
   createEmptyPrayerCounts,
@@ -45,7 +45,6 @@ export function distributeDailyTargetByPrayer(
     assigned += result[q.prayer];
   }
 
-  // Distribute leftover slots by largest remainder (respecting per-prayer cap)
   const sortedByRem = [...quotas].sort((a, b) => {
     if (b.remainder !== a.remainder) return b.remainder - a.remainder;
     return b.cap - a.cap;
@@ -69,27 +68,42 @@ export function distributeDailyTargetByPrayer(
   return result;
 }
 
-export function daysToYearsMonths(days: number): { years: number; months: number } {
-  if (days <= 0) return { years: 0, months: 0 };
-  const totalMonths = Math.ceil(days / 30.4375);
-  const years = Math.floor(totalMonths / 12);
-  const months = totalMonths % 12;
-  return { years, months };
-}
-
-export function formatDurationEstimate(years: number, months: number, days: number): string {
-  if (days <= 0) return 'Completed';
-  if (days < 30) return `${days} day${days === 1 ? '' : 's'}`;
-  const parts: string[] = [];
-  if (years > 0) parts.push(`${years} yr${years === 1 ? '' : 's'}`);
-  if (months > 0) parts.push(`${months} mo${months === 1 ? '' : 's'}`);
-  if (parts.length === 0) return 'Under 1 month';
-  return parts.join(', ');
-}
-
 /**
- * Estimates days to clear the entire backlog using a given daily total rate (distributed proportionally).
+ * Calendar-accurate years, months, and remaining days breakdown between today and completion date.
  */
+export function computeCalendarYMD(
+  todayKey: string,
+  totalDays: number
+): { years: number; months: number; days: number } {
+  if (totalDays <= 0) return { years: 0, months: 0, days: 0 };
+  const start = parseDateKey(todayKey);
+  const end = parseDateKey(shiftDateKey(todayKey, totalDays));
+  const dur = intervalToDuration({ start, end });
+  return {
+    years: dur.years ?? 0,
+    months: dur.months ?? 0,
+    days: dur.days ?? 0,
+  };
+}
+
+export function formatDurationEstimate(
+  years: number,
+  months: number,
+  totalDays: number,
+  remainingDays?: number
+): string {
+  if (totalDays <= 0) return 'Completed';
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years} year${years === 1 ? '' : 's'}`);
+  if (months > 0) parts.push(`${months} month${months === 1 ? '' : 's'}`);
+  const d = remainingDays ?? (years === 0 && months === 0 ? totalDays : 0);
+  if (d > 0) parts.push(`${d} day${d === 1 ? '' : 's'}`);
+  if (parts.length === 0) return `${totalDays} day${totalDays === 1 ? '' : 's'}`;
+  if (parts.length === 1) return parts[0]!;
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts[0]}, ${parts[1]}, and ${parts[2]}`;
+}
+
 export function buildPlanRecommendation(
   planId: GoalPlanId,
   title: string,
@@ -112,6 +126,7 @@ export function buildPlanRecommendation(
       estimatedDays: 0,
       estimatedYears: 0,
       estimatedMonths: 0,
+      estimatedRemainingDays: 0,
       estimatedCompletionDate: todayKey,
       isComplete: true,
     };
@@ -120,7 +135,7 @@ export function buildPlanRecommendation(
   const safeDaily = Math.max(1, Math.round(dailyExtraTarget));
   const distribution = distributeDailyTargetByPrayer(safeDaily, outstandingByPrayer);
   const estimatedDays = Math.ceil(totalOutstanding / safeDaily);
-  const { years, months } = daysToYearsMonths(estimatedDays);
+  const ymd = computeCalendarYMD(todayKey, estimatedDays);
   const estimatedCompletionDate = shiftDateKey(todayKey, estimatedDays);
 
   return {
@@ -132,16 +147,14 @@ export function buildPlanRecommendation(
     monthlyTarget: safeDaily * 30,
     suggestedDistribution: distribution,
     estimatedDays,
-    estimatedYears: years,
-    estimatedMonths: months,
+    estimatedYears: ymd.years,
+    estimatedMonths: ymd.months,
+    estimatedRemainingDays: ymd.days,
     estimatedCompletionDate,
     isComplete: false,
   };
 }
 
-/**
- * Generates the three calm, non-guilt preset plans tailored to the user's real Qaza balance.
- */
 export function generatePresetGoalPlans(
   outstandingByPrayer: PrayerCounts,
   todayKey: string = getTodayDateKey()
@@ -155,23 +168,23 @@ export function generatePresetGoalPlans(
     buildPlanRecommendation(
       'gentle',
       'Gentle Pace',
-      'A calm, sustainable rhythm alongside your daily obligatory prayers.',
+      '2 extra Qaza prayers daily alongside your daily obligatory Salah.',
       gentleDaily,
       outstandingByPrayer,
       todayKey
     ),
     buildPlanRecommendation(
       'balanced',
-      'Balanced Journey',
-      'One extra Qaza paired smoothly with each daily prayer.',
+      'One Full Qaza Day per Day',
+      '5 extra prayers daily — pair one Qaza with each daily prayer.',
       balancedDaily,
       outstandingByPrayer,
       todayKey
     ),
     buildPlanRecommendation(
       'accelerated',
-      'Accelerated Focus',
-      'Steady momentum for clearing larger backlogs thoughtfully.',
+      'Two Full Qaza Days per Day',
+      '10 extra prayers daily — steady momentum for larger balances.',
       acceleratedDaily,
       outstandingByPrayer,
       todayKey
@@ -179,10 +192,6 @@ export function generatePresetGoalPlans(
   ];
 }
 
-/**
- * Evaluates a custom per-prayer daily target plan (e.g., Fajr: 2, Dhuhr: 1, ...).
- * Accounts for uneven remaining balances per prayer category.
- */
 export function calculatePerPrayerCustomPlan(
   perPrayerDailyTargets: PrayerCounts,
   outstandingByPrayer: PrayerCounts,
@@ -218,7 +227,6 @@ export function calculatePerPrayerCustomPlan(
     }
   }
 
-  // If user left some prayer category at 0 while it has remaining balance, fall back to total rate estimate
   const effectiveDays =
     uncoveredPrayers.length > 0
       ? dailySum > 0
@@ -226,7 +234,7 @@ export function calculatePerPrayerCustomPlan(
         : 0
       : maxDays;
 
-  const { years, months } = daysToYearsMonths(effectiveDays);
+  const ymd = computeCalendarYMD(todayKey, effectiveDays);
   const estimatedCompletionDate =
     effectiveDays > 0 ? shiftDateKey(todayKey, effectiveDays) : null;
 
@@ -239,17 +247,15 @@ export function calculatePerPrayerCustomPlan(
     monthlyTarget: dailySum * 30,
     suggestedDistribution: { ...perPrayerDailyTargets },
     estimatedDays: effectiveDays,
-    estimatedYears: years,
-    estimatedMonths: months,
+    estimatedYears: ymd.years,
+    estimatedMonths: ymd.months,
+    estimatedRemainingDays: ymd.days,
     estimatedCompletionDate,
     isComplete: false,
     uncoveredPrayers,
   };
 }
 
-/**
- * Calculates required daily average and per-prayer distribution to finish by a chosen target date.
- */
 export function calculateTargetDatePlan(
   targetDateKey: string,
   outstandingByPrayer: PrayerCounts,
@@ -281,7 +287,7 @@ export function calculateTargetDatePlan(
     requiredDailyCeil,
     outstandingByPrayer
   );
-  const { years, months } = daysToYearsMonths(diffDays);
+  const ymd = computeCalendarYMD(todayKey, diffDays);
 
   return {
     planId: 'target-date',
@@ -292,8 +298,9 @@ export function calculateTargetDatePlan(
     monthlyTarget: Math.ceil(exactDailyAverage * 30),
     suggestedDistribution: distribution,
     estimatedDays: diffDays,
-    estimatedYears: years,
-    estimatedMonths: months,
+    estimatedYears: ymd.years,
+    estimatedMonths: ymd.months,
+    estimatedRemainingDays: ymd.days,
     estimatedCompletionDate: targetDateKey,
     isComplete: false,
     exactDailyAverage,
@@ -310,16 +317,13 @@ export function calculateTimelineOption(
   return calculateTargetDatePlan(targetDateKey, outstandingByPrayer, todayKey);
 }
 
-/**
- * Computes the active GoalPlanRecommendation from persisted GoalSettings and current balance.
- */
 export function evaluateActiveGoal(
   settings: GoalSettings | null | undefined,
   outstandingByPrayer: PrayerCounts,
   todayKey: string = getTodayDateKey()
 ): GoalPlanRecommendation {
   if (!settings) {
-    return generatePresetGoalPlans(outstandingByPrayer, todayKey)[1]!; // Balanced default
+    return generatePresetGoalPlans(outstandingByPrayer, todayKey)[1]!;
   }
 
   if (settings.planId === 'target-date' && settings.targetCompletionDate) {

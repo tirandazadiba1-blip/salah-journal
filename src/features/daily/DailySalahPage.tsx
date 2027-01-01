@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Calendar as CalendarIcon,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
-  MinusCircle,
+  Heart,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -23,6 +24,7 @@ import { useJournalOverview, useMonthRecord } from '../../hooks/useJournalData';
 import {
   setDailyPrayerStatus,
   syncDailyTrackingAndReview,
+  toggleMenstruationMode,
   type UnresolvedDayItem,
 } from '../../services/journalService';
 import { getDaySlotCodes, slotCodeToDailyStatus } from '../../services/monthSlots';
@@ -74,7 +76,7 @@ const STATUS_META: Record<
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const DailySalahPage: React.FC = () => {
-  const { months, todayKey } = useJournalOverview();
+  const { months, activeMenstruation, todayKey } = useJournalOverview();
   const { enqueueCelebrations, pushToast } = useAppStore();
 
   const [selectedDate, setSelectedDate] = useState(todayKey);
@@ -87,6 +89,7 @@ export const DailySalahPage: React.FC = () => {
     previousStatus: DailyPrayerStatus;
   } | null>(null);
   const [unresolvedDays, setUnresolvedDays] = useState<UnresolvedDayItem[]>([]);
+  const [togglingCycle, setTogglingCycle] = useState(false);
 
   useEffect(() => {
     void syncDailyTrackingAndReview(todayKey).then((res) => {
@@ -126,6 +129,23 @@ export const DailySalahPage: React.FC = () => {
     return { completed, exempt, missed, applicable, pct };
   }, [selectedDayCodes]);
 
+  const handleToggleMenstruation = async () => {
+    setTogglingCycle(true);
+    try {
+      const nextState = !Boolean(activeMenstruation);
+      const { newlyUnlocked } = await toggleMenstruationMode(nextState, todayKey);
+      if (newlyUnlocked.length > 0) enqueueCelebrations(newlyUnlocked);
+      pushToast({
+        title: nextState ? 'Menstruation mode enabled' : 'Menstruation mode turned off',
+        description: nextState
+          ? 'Remaining prayers marked exempt (+5 self-care XP). Saved automatically.'
+          : 'Exemption ended cleanly. You can log remaining prayers normally.',
+      });
+    } finally {
+      setTogglingCycle(false);
+    }
+  };
+
   const handleSetStatus = async (
     dateKey: string,
     prayer: PrayerType,
@@ -142,7 +162,7 @@ export const DailySalahPage: React.FC = () => {
     if (status === 'missed') {
       pushToast({
         title: `${PRAYER_LABELS[prayer]} marked missed`,
-        description: 'Added to your Qaza Journal backlog automatically.',
+        description: 'Added +1 to your Qaza backlog automatically.',
       });
     } else if (prevStatus === 'missed') {
       pushToast({
@@ -190,7 +210,6 @@ export const DailySalahPage: React.FC = () => {
     pushToast({ title: 'All pending prayers marked completed' });
   };
 
-  // Last 7 days ending at todayKey
   const last7Days = useMemo(() => {
     const arr: Array<{ dateKey: string; codes: Record<PrayerType, SlotCode> }> = [];
     for (let i = 6; i >= 0; i--) {
@@ -198,7 +217,13 @@ export const DailySalahPage: React.FC = () => {
       const m = monthMap.get(getMonthKeyFromDateKey(dk));
       const codes = m
         ? getDaySlotCodes(m, getDayOfDateKey(dk))
-        : { fajr: 'p' as SlotCode, dhuhr: 'p' as SlotCode, asr: 'p' as SlotCode, maghrib: 'p' as SlotCode, isha: 'p' as SlotCode };
+        : {
+            fajr: 'p' as SlotCode,
+            dhuhr: 'p' as SlotCode,
+            asr: 'p' as SlotCode,
+            maghrib: 'p' as SlotCode,
+            isha: 'p' as SlotCode,
+          };
       arr.push({ dateKey: dk, codes });
     }
     return arr;
@@ -230,13 +255,13 @@ export const DailySalahPage: React.FC = () => {
   const firstWeekday = getFirstWeekdayOfMonth(calendarYear, calendarMonth);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl sm:text-4xl font-bold leading-tight">Daily Salah Tracker</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold leading-tight">Daily Salah</h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Tap any prayer to complete it gently, or edit previous dates whenever needed.
+            Tap any prayer to complete it — every tap saves automatically.
           </p>
         </div>
 
@@ -258,6 +283,71 @@ export const DailySalahPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Single One-Tap Menstruation Toggle (replaces per-prayer Exempt buttons!) */}
+      <section
+        className={`journal-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+          activeMenstruation
+            ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/50'
+            : ''
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+            <Heart className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-xl font-bold leading-tight">Menstruation</h2>
+              {activeMenstruation && (
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)]">
+                  Active since {formatShortDate(activeMenstruation.startDate)}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+              {activeMenstruation
+                ? 'Remaining prayers are automatically marked exempt (never added to Qaza), streaks stay protected, and +5 daily check-in XP is recorded. Adhkar & Dhikr remain available anytime.'
+                : 'One toggle automatically marks remaining prayers exempt across days while keeping already completed prayers intact.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-3 mt-1.5 text-[11px]">
+              <Link to="/adhkar" className="font-semibold text-[var(--accent-primary)] hover:underline">
+                Open Adhkar &amp; Dhikr →
+              </Link>
+              <Link to="/settings" className="text-[var(--text-muted)] hover:underline">
+                Partial-day corrections in Settings
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(activeMenstruation)}
+          aria-label="Menstruation exemption mode"
+          disabled={togglingCycle}
+          onClick={handleToggleMenstruation}
+          className={`shrink-0 inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl font-semibold text-sm min-h-[44px] border transition-all cursor-pointer ${
+            activeMenstruation
+              ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+              : 'bg-[var(--bg-surface-alt)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent-primary)]'
+          }`}
+        >
+          <span
+            className={`w-9 h-5 rounded-full relative transition-colors inline-block ${
+              activeMenstruation ? 'bg-white/30' : 'bg-[var(--border-strong)]'
+            }`}
+          >
+            <span
+              className={`w-4 h-4 rounded-full bg-white absolute top-0.5 transition-all ${
+                activeMenstruation ? 'left-4' : 'left-0.5'
+              }`}
+            />
+          </span>
+          <span>{activeMenstruation ? 'On' : 'Off'}</span>
+        </button>
+      </section>
+
       {/* End-of-Day Review Banner for Unresolved Past Days */}
       {unresolvedDays.length > 0 && (
         <section className="journal-card p-4 sm:p-5 border-l-4 border-l-[var(--accent-warm)] space-y-3">
@@ -267,7 +357,7 @@ export const DailySalahPage: React.FC = () => {
               <h2 className="text-xl font-bold">End-of-Day Review</h2>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
                 You have unrecorded prayers from {unresolvedDays.length} recent day
-                {unresolvedDays.length === 1 ? '' : 's'}. Review them below so your Qaza balance stays accurate.
+                {unresolvedDays.length === 1 ? '' : 's'}. Review them so your Qaza balance stays accurate.
               </p>
             </div>
           </div>
@@ -325,8 +415,8 @@ export const DailySalahPage: React.FC = () => {
         </section>
       )}
 
-      {/* Active Day Card */}
-      <section className="journal-card p-5 sm:p-6 space-y-5">
+      {/* Active Day Card (Compact, Clean — No Per-Card Exempt Buttons!) */}
+      <section className="journal-card p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-2">
             <button
@@ -360,7 +450,9 @@ export const DailySalahPage: React.FC = () => {
             <div className="text-right">
               <p className="text-xs text-[var(--text-muted)]">Daily Progress</p>
               <p className="font-rounded font-bold text-lg text-[var(--accent-primary)]">
-                {dayStats.completed}/{dayStats.applicable} · {dayStats.pct}%
+                {dayStats.applicable === 0
+                  ? 'Exempt Day'
+                  : `${dayStats.completed}/${dayStats.applicable} · ${dayStats.pct}%`}
               </p>
             </div>
             {dayStats.completed + dayStats.exempt + dayStats.missed < 5 && (
@@ -375,8 +467,8 @@ export const DailySalahPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 5 Prayers List */}
-        <div className="space-y-3">
+        {/* 5 Prayers List — Clean Pending / Done / Missed controls (no cluttered Exempt button!) */}
+        <div className="space-y-2.5">
           {PRAYER_TYPES.map((prayer) => {
             const code = selectedDayCodes[prayer];
             const status = slotCodeToDailyStatus(code);
@@ -385,10 +477,12 @@ export const DailySalahPage: React.FC = () => {
             return (
               <div
                 key={prayer}
-                className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${meta.border} ${
+                className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${meta.border} ${
                   status === 'completed'
                     ? 'bg-[var(--status-done-soft)]/50'
-                    : 'bg-[var(--bg-surface)]'
+                    : status === 'exempt'
+                      ? 'bg-[var(--status-exempt-soft)]/55'
+                      : 'bg-[var(--bg-surface)]'
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -421,14 +515,13 @@ export const DailySalahPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 4 Status Pills */}
-                <div className="grid grid-cols-4 gap-1.5 sm:flex sm:items-center">
+                {/* Compact 3-button control: Pending / Done / Missed */}
+                <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center">
                   {(
                     [
                       { id: 'pending', label: 'Pending', icon: Clock },
                       { id: 'completed', label: 'Done', icon: Check },
                       { id: 'missed', label: 'Missed', icon: XCircle },
-                      { id: 'exempt', label: 'Exempt', icon: MinusCircle },
                     ] as const
                   ).map((opt) => {
                     const Icon = opt.icon;
@@ -439,7 +532,7 @@ export const DailySalahPage: React.FC = () => {
                         type="button"
                         onClick={() => handleSetStatus(selectedDate, prayer, opt.id)}
                         aria-pressed={active}
-                        className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1 transition-all cursor-pointer border ${
+                        className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
                           active
                             ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
                             : 'bg-[var(--bg-surface-alt)] text-[var(--text-secondary)] border-transparent hover:border-[var(--border-strong)]'
@@ -492,17 +585,24 @@ export const DailySalahPage: React.FC = () => {
         </div>
 
         {historyTab === 'week' ? (
-          <div className="grid grid-cols-2 sm:grid-cols-7 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
             {last7Days.map(({ dateKey, codes }) => {
               const isSelected = dateKey === selectedDate;
               const dayNum = getDayOfDateKey(dateKey);
-              const weekday = WEEKDAYS[new Date(getYearOfDateKey(dateKey), getMonthOfDateKey(dateKey) - 1, dayNum).getDay()];
+              const weekday =
+                WEEKDAYS[
+                  new Date(
+                    getYearOfDateKey(dateKey),
+                    getMonthOfDateKey(dateKey) - 1,
+                    dayNum
+                  ).getDay()
+                ];
               return (
                 <button
                   key={dateKey}
                   type="button"
                   onClick={() => setSelectedDate(dateKey)}
-                  className={`rounded-2xl p-3 border text-center transition-all cursor-pointer ${
+                  className={`rounded-2xl p-2.5 border text-center transition-all cursor-pointer ${
                     isSelected
                       ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/60'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-surface-alt)]/50 hover:border-[var(--border-strong)]'
@@ -510,7 +610,7 @@ export const DailySalahPage: React.FC = () => {
                 >
                   <p className="text-[11px] text-[var(--text-muted)]">{weekday}</p>
                   <p className="font-rounded font-bold text-lg my-0.5">{dayNum}</p>
-                  <div className="flex items-center justify-center gap-1 mt-2">
+                  <div className="flex items-center justify-center gap-1 mt-1.5">
                     {PRAYER_TYPES.map((p) => (
                       <span
                         key={p}
@@ -547,7 +647,7 @@ export const DailySalahPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-[var(--text-muted)]">
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[var(--text-muted)]">
               {WEEKDAYS.map((w) => (
                 <div key={w} className="py-1">
                   {w}
@@ -555,7 +655,7 @@ export const DailySalahPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 gap-1">
               {Array.from({ length: firstWeekday }).map((_, i) => (
                 <div key={`pad-${i}`} />
               ))}
@@ -567,7 +667,13 @@ export const DailySalahPage: React.FC = () => {
                 const future = dk > todayKey;
                 const codes = calendarMonthRec
                   ? getDaySlotCodes(calendarMonthRec, day)
-                  : { fajr: 'u' as SlotCode, dhuhr: 'u' as SlotCode, asr: 'u' as SlotCode, maghrib: 'u' as SlotCode, isha: 'u' as SlotCode };
+                  : {
+                      fajr: 'u' as SlotCode,
+                      dhuhr: 'u' as SlotCode,
+                      asr: 'u' as SlotCode,
+                      maghrib: 'u' as SlotCode,
+                      isha: 'u' as SlotCode,
+                    };
                 const active = dk === selectedDate;
                 return (
                   <button
@@ -575,7 +681,7 @@ export const DailySalahPage: React.FC = () => {
                     type="button"
                     disabled={future}
                     onClick={() => setSelectedDate(dk)}
-                    className={`rounded-xl p-1.5 sm:p-2 border text-center min-h-[54px] flex flex-col items-center justify-between transition-all ${
+                    className={`rounded-xl p-1.5 border text-center min-h-[48px] flex flex-col items-center justify-between transition-all ${
                       future
                         ? 'opacity-35 border-transparent cursor-not-allowed'
                         : active

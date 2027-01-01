@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
+import { calculateLevelProgress } from '../domain/xpConfig';
 import { evaluateAchievements } from '../services/achievementEngine';
 import { evaluateActiveGoal } from '../services/goalEngine';
 import { computeQazaSummary, computeYearSummaries } from '../services/monthSlots';
@@ -48,6 +49,14 @@ export function useExemptions() {
   );
 }
 
+export function useActiveMenstruation() {
+  const exemptions = useExemptions();
+  return useMemo(
+    () => exemptions.find((e) => e.category === 'menstruation' && e.isActive) ?? null,
+    [exemptions]
+  );
+}
+
 export function useQazaTransactions() {
   return (
     useLiveQuery(() => db.qazaTransactions.orderBy('createdAt').reverse().toArray(), []) ??
@@ -74,12 +83,41 @@ export function useHistoricalAdjustments() {
   );
 }
 
+export function useAdhkarLogs() {
+  return useLiveQuery(() => db.adhkarLogs.toArray(), []) ?? [];
+}
+
+export function useAdhkarFavorites() {
+  return useLiveQuery(() => db.adhkarFavorites.toArray(), []) ?? [];
+}
+
+export function useCustomDhikrItems() {
+  return useLiveQuery(() => db.customDhikr.orderBy('createdAt').reverse().toArray(), []) ?? [];
+}
+
+export function useCustomDhikrLogs() {
+  return useLiveQuery(() => db.customDhikrLogs.toArray(), []) ?? [];
+}
+
+export function useQuranSessions() {
+  return useLiveQuery(() => db.quranSessions.orderBy('createdAt').reverse().toArray(), []) ?? [];
+}
+
+export function useXpTransactions() {
+  return useLiveQuery(() => db.xpTransactions.orderBy('createdAt').reverse().toArray(), []) ?? [];
+}
+
 export function useJournalOverview() {
   const { profile, isLoading } = useProfile();
   const months = useAllPrayerMonths();
   const goalSettings = useGoalSettings();
   const transactions = useQazaTransactions();
   const earnedAchievements = useEarnedAchievements();
+  const adhkarLogs = useAdhkarLogs();
+  const customDhikrLogs = useCustomDhikrLogs();
+  const quranSessions = useQuranSessions();
+  const xpTransactions = useXpTransactions();
+  const activeMenstruation = useActiveMenstruation();
   const todayKey = getTodayDateKey();
 
   const summary = useMemo(() => computeQazaSummary(months), [months]);
@@ -89,6 +127,21 @@ export function useJournalOverview() {
     () => evaluateActiveGoal(goalSettings ?? null, summary.outstandingByPrayer, todayKey),
     [goalSettings, summary.outstandingByPrayer, todayKey]
   );
+
+  const totalXp = useMemo(
+    () => Math.max(0, xpTransactions.reduce((acc, tx) => acc + tx.amount, 0)),
+    [xpTransactions]
+  );
+
+  const todayXp = useMemo(
+    () =>
+      xpTransactions
+        .filter((tx) => tx.dateKey === todayKey)
+        .reduce((acc, tx) => acc + tx.amount, 0),
+    [xpTransactions, todayKey]
+  );
+
+  const levelProgress = useMemo(() => calculateLevelProgress(totalXp), [totalXp]);
 
   const achievementProgress = useMemo(() => {
     if (!profile) return [];
@@ -100,8 +153,24 @@ export function useJournalOverview() {
       trackingStartDate: profile.trackingStartDate,
       todayDateKey: todayKey,
       existingEarned: earnedAchievements,
+      adhkarLogs,
+      customDhikrLogs,
+      quranSessions,
+      xpTransactions,
     }).progress;
-  }, [profile, summary, months, transactions, goalSettings, todayKey, earnedAchievements]);
+  }, [
+    profile,
+    summary,
+    months,
+    transactions,
+    goalSettings,
+    todayKey,
+    earnedAchievements,
+    adhkarLogs,
+    customDhikrLogs,
+    quranSessions,
+    xpTransactions,
+  ]);
 
   return {
     profile,
@@ -113,6 +182,14 @@ export function useJournalOverview() {
     activeGoal,
     transactions,
     earnedAchievements,
+    adhkarLogs,
+    customDhikrLogs,
+    quranSessions,
+    xpTransactions,
+    totalXp,
+    todayXp,
+    levelProgress,
+    activeMenstruation,
     achievementProgress,
     todayKey,
   };

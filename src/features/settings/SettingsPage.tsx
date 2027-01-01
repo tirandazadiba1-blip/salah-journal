@@ -1,16 +1,21 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar,
   Check,
+  Cloud,
+  CloudOff,
   Compass,
   Download,
   Eye,
   HeartHandshake,
   History,
+  KeyRound,
+  Lock,
   Palette,
   Plus,
+  RefreshCw,
   Settings as SettingsIcon,
   ShieldCheck,
   Smartphone,
@@ -46,6 +51,19 @@ import {
   resetAllApplicationData,
   updateProfileFields,
 } from '../../services/journalService';
+import { generateRecoveryPassphrase } from '../../services/syncCrypto';
+import {
+  connectGoogleAccount,
+  disconnectGoogleDrive,
+  getConfiguredGoogleClientId,
+  getSyncMetadataState,
+  hasUnlockedPassphrase,
+  runGoogleDriveSync,
+  saveSyncMetadataState,
+  subscribeSyncStatus,
+  type SyncMetadataState,
+  type SyncUiStatus,
+} from '../../services/syncManager';
 import { useAppStore } from '../../state/useAppStore';
 import { THEME_LIST } from '../../themes/themes';
 import {
@@ -55,6 +73,20 @@ import {
   isValidDateKey,
 } from '../../utils/dates';
 import { ThemeMiniBadgeIcon } from '../../components/artwork/ThemeDecorations';
+import { DatePickerInput } from '../../components/ui/DatePickerInput';
+
+const SYNC_STATUS_BADGE: Record<SyncUiStatus, { label: string; tone: string }> = {
+  'saved-locally': { label: 'Saved locally', tone: 'bg-[var(--bg-surface-alt)] text-[var(--text-secondary)]' },
+  syncing: { label: 'Synchronizing…', tone: 'bg-[var(--accent-soft)] text-[var(--accent-primary)]' },
+  synced: { label: 'Everything synced', tone: 'bg-[var(--status-done-soft)] text-[var(--status-done)]' },
+  offline: { label: 'Offline', tone: 'bg-[var(--accent-warm-soft)] text-[var(--text-primary)]' },
+  'reconnect-required': { label: 'Reconnection required', tone: 'bg-[var(--accent-warm-soft)] text-[var(--accent-warm)]' },
+  failed: { label: 'Sync failed — retry', tone: 'bg-[var(--status-missed-soft)] text-[var(--status-missed)]' },
+};
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+}
 
 export const SettingsPage: React.FC = () => {
   const { profile, activeGoal, todayKey } = useJournalOverview();
@@ -65,19 +97,19 @@ export const SettingsPage: React.FC = () => {
 
   // Profile fields
   const [name, setName] = useState(profile?.name ?? '');
-  const [dob, setDob] = useState(profile?.dateOfBirth ?? '2004-06-15');
+  const [dob, setDob] = useState(profile?.dateOfBirth ?? '');
 
-  // Start date change workflow (shows balance preview before confirming!)
+  // Start date change workflow
   const [startOpt, setStartOpt] = useState<QazaStartOption>(
     profile?.qazaStartOption ?? 'age10'
   );
   const [customStart, setCustomStart] = useState(
-    profile?.qazaStartDate ?? '2018-01-01'
+    profile?.qazaStartDate ?? ''
   );
   const [fillEarlierAs, setFillEarlierAs] = useState<'m' | 'u'>('m');
   const [showStartPreview, setShowStartPreview] = useState(false);
 
-  // Add Exemption form
+  // Add Exemption form (advanced partial-day & historical corrections)
   const [exCat, setExCat] = useState<ExemptionCategory>('menstruation');
   const [exMode, setExMode] = useState<ExemptionMode>('range');
   const [exLabel, setExLabel] = useState('');
@@ -85,6 +117,22 @@ export const SettingsPage: React.FC = () => {
   const [exEnd, setExEnd] = useState(todayKey);
   const [exDays, setExDays] = useState(6);
   const [exCycleLen, setExCycleLen] = useState(28);
+
+  // Google Account & Encrypted Drive Sync state
+  const [syncMeta, setSyncMeta] = useState<SyncMetadataState | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncUiStatus>('saved-locally');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [passphraseInput, setPassphraseInput] = useState('');
+  const [clientIdInput, setClientIdInput] = useState('');
+  const [envHasClientId, setEnvHasClientId] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [accountSwitchPending, setAccountSwitchPending] = useState<{
+    newEmail: string;
+    previousEmail: string;
+  } | null>(null);
+
+  // Android / Chrome PWA Install prompt
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   // Backup import state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -94,6 +142,28 @@ export const SettingsPage: React.FC = () => {
 
   // Reset confirmation
   const [resetConfirmText, setResetConfirmText] = useState('');
+
+  useEffect(() => {
+    void getSyncMetadataState().then((m) => {
+      setSyncMeta(m);
+      setClientIdInput(m.customClientId);
+    });
+    const envId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim();
+    setEnvHasClientId(Boolean(envId));
+    const unsub = subscribeSyncStatus((st, err) => {
+      setSyncStatus(st);
+      setSyncError(err ?? null);
+    });
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => {
+      unsub();
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    };
+  }, []);
 
   const candidateStartDate = useMemo(() => {
     if (!isValidDateKey(dob)) return profile?.qazaStartDate ?? todayKey;
@@ -126,14 +196,14 @@ export const SettingsPage: React.FC = () => {
     e.preventDefault();
     if (!name.trim() || !isValidDateKey(dob)) return;
     await updateProfileFields({ name: name.trim(), dateOfBirth: dob });
-    pushToast({ title: 'Profile updated', description: 'Saved locally on your device.' });
+    pushToast({ title: 'Profile updated', description: 'Saved automatically.' });
   };
 
   const handleThemeChange = async (theme: ThemeId) => {
     await updateProfileFields({ theme });
     pushToast({
       title: `Theme switched to ${theme.replace('-', ' ')}`,
-      description: 'Your prayer records remain untouched.',
+      description: 'Your records remain untouched.',
     });
   };
 
@@ -195,12 +265,90 @@ export const SettingsPage: React.FC = () => {
     });
   };
 
+  const handleConnectGoogle = async () => {
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      if (!envHasClientId && clientIdInput.trim()) {
+        await saveSyncMetadataState({ customClientId: clientIdInput.trim() });
+      }
+      const cid = await getConfiguredGoogleClientId();
+      if (!cid) {
+        setSyncError(
+          'Enter your Google OAuth Web Client ID below (from Google Cloud Console) before connecting.'
+        );
+        return;
+      }
+      const res = await connectGoogleAccount();
+      if (res.accountSwitched) {
+        setAccountSwitchPending({
+          newEmail: res.account.email,
+          previousEmail: res.previousAccountEmail || 'previous account',
+        });
+        return;
+      }
+      setSyncMeta(await getSyncMetadataState());
+      pushToast({
+        title: `Connected ${res.account.email}`,
+        description: res.remoteBackupExists
+          ? 'Existing Salah Journal folder found. Enter your passphrase and tap Sync Now.'
+          : 'Private Salah Journal folder ready. Set a passphrase and tap Sync Now.',
+      });
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      const res = await runGoogleDriveSync({
+        passphrase: passphraseInput.trim() || undefined,
+      });
+      setSyncMeta(await getSyncMetadataState());
+      if (res.ok) {
+        pushToast({
+          title: 'Everything synced',
+          description: res.restoredFromCloud
+            ? 'Merged encrypted Drive data with this device.'
+            : 'Encrypted backup saved to your personal Google Drive.',
+        });
+      } else if (res.error) {
+        setSyncError(res.error);
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleDisconnect = async (deleteCloudBackup: boolean) => {
+    setSyncBusy(true);
+    try {
+      await disconnectGoogleDrive({ deleteCloudBackup });
+      setSyncMeta(await getSyncMetadataState());
+      setPassphraseInput('');
+      pushToast({
+        title: deleteCloudBackup
+          ? 'Disconnected & deleted cloud backup'
+          : 'Disconnected Google Drive',
+        description: 'Your local device records remain intact.',
+      });
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Could not disconnect.');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   const handleExportBackup = async () => {
     const payload = await createBackupPayload();
     triggerBackupDownload(payload);
     pushToast({
       title: 'Backup exported',
-      description: 'Save the JSON file securely in your iPad Files app or personal drive.',
+      description: 'Save the JSON file securely in your device Files app.',
     });
   };
 
@@ -221,7 +369,7 @@ export const SettingsPage: React.FC = () => {
       setImportValidation(null);
       pushToast({
         title: 'Backup restored successfully',
-        description: 'All journal records, themes, and achievements were restored.',
+        description: 'All journal records, themes, XP, and achievements were restored.',
       });
     } catch {
       pushToast({
@@ -240,19 +388,188 @@ export const SettingsPage: React.FC = () => {
     setResetConfirmText('');
   };
 
+  const badge = SYNC_STATUS_BADGE[syncStatus];
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl sm:text-4xl font-bold leading-tight flex items-center gap-2.5">
           <SettingsIcon className="w-7 h-7 text-[var(--accent-primary)] shrink-0" />
-          Settings &amp; Backup
+          Settings &amp; Sync
         </h1>
         <p className="text-sm text-[var(--text-secondary)] mt-1">
-          Manage your local profile, aesthetic theme, historical dates, exemptions, and offline backups.
+          Manage your profile, theme, optional encrypted Google Drive sync, exemptions, and local backups.
         </p>
       </div>
 
-      {/* 1. Theme Selector */}
+      {/* 1. Account & Optional Encrypted Google Drive Synchronization */}
+      <section className="journal-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="w-5 h-5 text-[var(--accent-primary)]" />
+            <h2 className="text-2xl font-bold">Google Drive Sync (Optional)</h2>
+          </div>
+          <span className={`text-xs font-semibold px-3 py-1 rounded-full ${badge.tone}`}>
+            {badge.label}
+          </span>
+        </div>
+
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+          Sync your journal privately across Android, iPhone, iPad, and desktop using your own personal Google Drive folder (<code>Salah Journal</code>) with restricted <code>drive.file</code> access and client-side AES-256-GCM encryption.
+        </p>
+
+        {!envHasClientId && (
+          <div className="journal-card-soft p-3.5 space-y-2">
+            <label htmlFor="google-client-id" className="block text-xs font-semibold">
+              Google OAuth Web Client ID
+            </label>
+            <input
+              id="google-client-id"
+              type="text"
+              value={clientIdInput}
+              onChange={(e) => setClientIdInput(e.target.value)}
+              placeholder="Paste your OAuth 2.0 Web Client ID (e.g. 123456-abc.apps.googleusercontent.com)"
+              className="journal-input !min-h-[40px] text-xs"
+            />
+          </div>
+        )}
+
+        {syncMeta?.account ? (
+          <div className="space-y-3.5">
+            <div className="journal-card-soft p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <p className="font-semibold text-sm">{syncMeta.account.email}</p>
+                <p className="text-[var(--text-muted)]">
+                  Last synced:{' '}
+                  <strong>
+                    {syncMeta.lastSyncedAt
+                      ? `${formatShortDate(syncMeta.lastSyncedAt.slice(0, 10))} at ${syncMeta.lastSyncedAt.slice(11, 16)} UTC`
+                      : 'Not yet synced'}
+                  </strong>
+                </p>
+              </div>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Folder: <strong>Salah Journal</strong> (private)
+              </span>
+            </div>
+
+            {/* Passphrase Unlock / Setup */}
+            <div className="journal-card-soft p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="sync-passphrase" className="text-xs font-semibold flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  Encryption Passphrase ({hasUnlockedPassphrase() ? 'Unlocked on this device' : 'Required to sync'})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setPassphraseInput(generateRecoveryPassphrase())}
+                  className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                >
+                  Generate Recovery Key
+                </button>
+              </div>
+              <input
+                id="sync-passphrase"
+                type="password"
+                value={passphraseInput}
+                onChange={(e) => setPassphraseInput(e.target.value)}
+                placeholder="Enter your secret passphrase (min 6 chars) — use the same passphrase on your other devices"
+                className="journal-input !min-h-[40px] text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={syncBusy}
+                onClick={handleSyncNow}
+                className="btn-primary"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncBusy ? 'animate-spin' : ''}`} />
+                Sync Now
+              </button>
+              {syncStatus === 'reconnect-required' && (
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={handleConnectGoogle}
+                  className="btn-secondary"
+                >
+                  Reconnect Google
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={syncBusy}
+                onClick={() => void handleDisconnect(false)}
+                className="btn-ghost"
+              >
+                <CloudOff className="w-4 h-4" /> Disconnect Google Drive
+              </button>
+              <button
+                type="button"
+                disabled={syncBusy}
+                onClick={() => void handleDisconnect(true)}
+                className="btn-ghost text-[var(--status-missed)]"
+              >
+                <Trash2 className="w-4 h-4" /> Delete Cloud Backup
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={handleConnectGoogle}
+              className="btn-primary"
+            >
+              <Cloud className="w-4 h-4" />
+              {syncBusy ? 'Connecting…' : 'Connect Google Drive'}
+            </button>
+            <span className="text-xs text-[var(--text-muted)]">
+              Completely optional — Salah Journal works 100% offline without an account.
+            </span>
+          </div>
+        )}
+
+        {syncError && (
+          <p className="text-xs text-[var(--status-missed)] bg-[var(--status-missed-soft)] rounded-xl px-3 py-2">
+            {syncError}
+          </p>
+        )}
+
+        {accountSwitchPending && (
+          <div className="rounded-2xl border border-[var(--status-missed)] bg-[var(--status-missed-soft)] p-4 text-xs space-y-2">
+            <p className="font-semibold">
+              Different Google account detected ({accountSwitchPending.newEmail} vs {accountSwitchPending.previousEmail})
+            </p>
+            <p>
+              To protect privacy and prevent mixing another person&apos;s records, export a local backup and reset local data before signing into a different Google account on this browser.
+            </p>
+            <button
+              type="button"
+              onClick={() => setAccountSwitchPending(null)}
+              className="btn-ghost !min-h-[34px] text-xs"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Short Clear Privacy Disclosure */}
+        <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+            Data stays in your device&apos;s IndexedDB and optionally encrypted in your own personal Google Drive. Zero developer servers or analytics.
+          </span>
+          <Link to="/privacy" className="font-semibold text-[var(--accent-primary)] hover:underline">
+            Privacy Disclosure →
+          </Link>
+        </div>
+      </section>
+
+      {/* 2. Theme Selector */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2">
           <Palette className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -303,7 +620,7 @@ export const SettingsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Profile & Daily Review Preferences */}
+      {/* 3. Profile & Daily Review Preferences */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section className="journal-card p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
@@ -323,26 +640,19 @@ export const SettingsPage: React.FC = () => {
                 className="journal-input"
               />
             </div>
-            <div>
-              <label htmlFor="set-dob" className="block text-xs font-medium mb-1">
-                Date of Birth (Age: {isValidDateKey(dob) ? calculateAge(dob, todayKey) : '—'})
-              </label>
-              <input
-                id="set-dob"
-                type="date"
-                max={todayKey}
-                value={dob}
-                onChange={(e) => setDob(e.target.value)}
-                className="journal-input"
-              />
-            </div>
+            <DatePickerInput
+              id="set-dob"
+              label={`Date of Birth (Age: ${isValidDateKey(dob) ? calculateAge(dob, todayKey) : '—'})`}
+              max={todayKey}
+              value={dob}
+              onChange={setDob}
+            />
             <button type="submit" className="btn-primary">
               Save Profile
             </button>
           </form>
         </section>
 
-        {/* Daily Review & Accessibility */}
         <section className="journal-card p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
             <Eye className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -354,7 +664,7 @@ export const SettingsPage: React.FC = () => {
               <div>
                 <p className="text-sm font-semibold">Auto-classify unresolved past prayers as missed</p>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  When disabled, unresolved prayers from earlier days stay in your End-of-Day Review prompt instead of automatically becoming Qaza.
+                  When off, unresolved prayers stay in End-of-Day Review instead of becoming Qaza automatically.
                 </p>
               </div>
               <input
@@ -406,20 +716,20 @@ export const SettingsPage: React.FC = () => {
         </section>
       </div>
 
-      {/* 3. Historical Qaza Start Date & Active Goal Shortcut */}
+      {/* 4. Historical Qaza Start Date */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calendar className="w-5 h-5 text-[var(--accent-primary)]" />
             <h2 className="text-2xl font-bold">Historical Qaza Starting Date</h2>
           </div>
-          <Link to="/goals" className="btn-ghost !min-h-[38px] text-xs">
+          <Link to="/qaza?tab=goals" className="btn-ghost !min-h-[38px] text-xs">
             <Compass className="w-4 h-4" /> Edit Qaza Goal (+{activeGoal.dailyExtraTarget}/day)
           </Link>
         </div>
 
         <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-          Current start date: <strong>{formatShortDate(profile.qazaStartDate)}</strong>. Changing this date always preserves applicable completed prayer records and previews balance changes before applying.
+          Current start date: <strong>{formatShortDate(profile.qazaStartDate)}</strong>. Changing this preserves completed prayers and previews balance changes first.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -448,37 +758,31 @@ export const SettingsPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
           {startOpt === 'custom' && (
-            <div>
-              <label htmlFor="set-custom-start" className="block text-xs font-medium mb-1">
-                Custom Start Date
-              </label>
-              <input
-                id="set-custom-start"
-                type="date"
-                max={todayKey}
-                value={customStart}
-                onChange={(e) => {
-                  setCustomStart(e.target.value);
-                  setShowStartPreview(false);
-                }}
-                className="journal-input !w-auto"
-              />
-            </div>
+            <DatePickerInput
+              id="set-custom-start"
+              label="Custom Start Date"
+              max={todayKey}
+              value={customStart}
+              onChange={(val) => {
+                setCustomStart(val);
+                setShowStartPreview(false);
+              }}
+            />
           )}
 
           <div>
-            <label htmlFor="set-fill-earlier" className="block text-xs font-medium mb-1">
-              If moving earlier, mark newly added days as
+            <label htmlFor="set-fill-earlier" className="block text-xs font-medium mb-1.5">
+              If moving earlier, mark added days as
             </label>
             <select
               id="set-fill-earlier"
               value={fillEarlierAs}
               onChange={(e) => setFillEarlierAs(e.target.value as 'm' | 'u')}
-              className="journal-input !w-auto"
+              className="journal-input"
             >
-              <option value="m">Outstanding Qaza (Missed)</option>
+              <option value="m">Remaining Qaza (Missed)</option>
               <option value="u">Unclassified (Neutral)</option>
             </select>
           </div>
@@ -487,7 +791,7 @@ export const SettingsPage: React.FC = () => {
             type="button"
             onClick={() => setShowStartPreview(true)}
             disabled={candidateStartDate === profile.qazaStartDate}
-            className="btn-secondary"
+            className="btn-secondary w-full"
           >
             Preview Balance Change
           </button>
@@ -501,13 +805,13 @@ export const SettingsPage: React.FC = () => {
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
               <div className="bg-[var(--bg-surface)] rounded-xl p-2.5">
-                <p className="text-[var(--text-muted)]">Previous Outstanding</p>
+                <p className="text-[var(--text-muted)]">Previous Remaining</p>
                 <p className="font-rounded font-bold text-base">
                   {startDatePreview.previousOutstanding.toLocaleString()}
                 </p>
               </div>
               <div className="bg-[var(--bg-surface)] rounded-xl p-2.5">
-                <p className="text-[var(--text-muted)]">New Outstanding</p>
+                <p className="text-[var(--text-muted)]">New Remaining</p>
                 <p className="font-rounded font-bold text-base text-[var(--accent-primary)]">
                   {startDatePreview.newOutstanding.toLocaleString()} (
                   {startDatePreview.deltaOutstanding >= 0 ? '+' : ''}
@@ -515,7 +819,7 @@ export const SettingsPage: React.FC = () => {
                 </p>
               </div>
               <div className="bg-[var(--bg-surface)] rounded-xl p-2.5">
-                <p className="text-[var(--text-muted)]">Completed Records Preserved</p>
+                <p className="text-[var(--text-muted)]">Completed Preserved</p>
                 <p className="font-rounded font-bold text-base text-[var(--status-done)]">
                   {startDatePreview.preservedCompletedCount.toLocaleString()}
                 </p>
@@ -541,11 +845,16 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 4. Exemptions Management */}
+      {/* 5. Exemptions & Partial-Day Corrections */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
-          <h2 className="text-2xl font-bold">Exemption Periods (Private &amp; Local)</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <HeartHandshake className="w-5 h-5 text-[var(--accent-primary)]" />
+            <h2 className="text-2xl font-bold">Exemption Periods &amp; Corrections</h2>
+          </div>
+          <Link to="/qaza" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
+            Edit individual prayers on any date →
+          </Link>
         </div>
 
         <form onSubmit={handleAddExemption} className="journal-card-soft p-4 space-y-3">
@@ -554,7 +863,7 @@ export const SettingsPage: React.FC = () => {
               aria-label="Category"
               value={exCat}
               onChange={(e) => setExCat(e.target.value as ExemptionCategory)}
-              className="journal-input !min-h-[40px] text-sm"
+              className="journal-input text-sm"
             >
               <option value="menstruation">Menstruation</option>
               <option value="postpartum">Postpartum</option>
@@ -564,7 +873,7 @@ export const SettingsPage: React.FC = () => {
               aria-label="Mode"
               value={exMode}
               onChange={(e) => setExMode(e.target.value as ExemptionMode)}
-              className="journal-input !min-h-[40px] text-sm"
+              className="journal-input text-sm"
             >
               <option value="range">Specific Date Range</option>
               <option value="recurring">Recurring Cycle</option>
@@ -574,57 +883,50 @@ export const SettingsPage: React.FC = () => {
               placeholder="Optional label"
               value={exLabel}
               onChange={(e) => setExLabel(e.target.value)}
-              className="journal-input !min-h-[40px] text-sm"
+              className="journal-input text-sm"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <label className="text-xs">
-              <span className="block text-[var(--text-muted)] mb-1">Start Date</span>
-              <input
-                type="date"
-                max={todayKey}
-                value={exStart}
-                onChange={(e) => setExStart(e.target.value)}
-                className="journal-input !min-h-[40px] text-sm"
-              />
-            </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <DatePickerInput
+              label="Exemption Start Date"
+              max={todayKey}
+              value={exStart}
+              onChange={setExStart}
+            />
             {exMode === 'range' ? (
-              <label className="text-xs">
-                <span className="block text-[var(--text-muted)] mb-1">End Date</span>
-                <input
-                  type="date"
-                  max={todayKey}
-                  value={exEnd}
-                  onChange={(e) => setExEnd(e.target.value)}
-                  className="journal-input !min-h-[40px] text-sm"
-                />
-              </label>
+              <DatePickerInput
+                label="Exemption End Date"
+                min={exStart || undefined}
+                max={todayKey}
+                value={exEnd}
+                onChange={setExEnd}
+              />
             ) : (
-              <>
+              <div className="grid grid-cols-2 gap-2">
                 <label className="text-xs">
-                  <span className="block text-[var(--text-muted)] mb-1">Days per cycle</span>
+                  <span className="block font-medium mb-1.5">Days / cycle</span>
                   <input
                     type="number"
                     min={1}
                     max={15}
                     value={exDays}
                     onChange={(e) => setExDays(Math.max(1, Number(e.target.value) || 6))}
-                    className="journal-input !min-h-[40px] text-sm"
+                    className="journal-input text-sm"
                   />
                 </label>
                 <label className="text-xs">
-                  <span className="block text-[var(--text-muted)] mb-1">Cycle length (days)</span>
+                  <span className="block font-medium mb-1.5">Cycle length</span>
                   <input
                     type="number"
                     min={20}
                     max={45}
                     value={exCycleLen}
                     onChange={(e) => setExCycleLen(Math.max(20, Number(e.target.value) || 28))}
-                    className="journal-input !min-h-[40px] text-sm"
+                    className="journal-input text-sm"
                   />
                 </label>
-              </>
+              </div>
             )}
           </div>
 
@@ -641,10 +943,12 @@ export const SettingsPage: React.FC = () => {
                 className="journal-card-soft px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
               >
                 <div>
-                  <p className="font-semibold text-sm">{ex.label}</p>
+                  <p className="font-semibold text-sm">
+                    {ex.label} {ex.isActive ? '(Active)' : ''}
+                  </p>
                   <p className="text-[var(--text-muted)]">
                     {ex.mode === 'range'
-                      ? `${ex.startDate} → ${ex.endDate ?? ex.startDate}`
+                      ? `${ex.startDate} → ${ex.isActive ? 'Ongoing' : ex.endDate ?? ex.startDate}`
                       : `Recurring from ${ex.startDate} (${ex.daysPerCycle}d every ${ex.cycleLengthDays}d)`}
                   </p>
                 </div>
@@ -665,15 +969,15 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 5. Backup & Restore (Mandatory Offline Safety) */}
+      {/* 6. Local JSON Backup & Restore */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[var(--accent-primary)]" />
-            <h2 className="text-2xl font-bold">Backup &amp; Restore</h2>
+            <h2 className="text-2xl font-bold">Manual JSON Backup &amp; Restore</h2>
           </div>
           <span className="text-xs text-[var(--text-muted)]">
-            Last backup:{' '}
+            Last export:{' '}
             <strong>
               {profile.lastBackupAt
                 ? formatShortDate(profile.lastBackupAt.slice(0, 10))
@@ -685,7 +989,7 @@ export const SettingsPage: React.FC = () => {
         <div className="rounded-2xl bg-[var(--accent-warm-soft)] border border-[var(--border-subtle)] p-3.5 text-xs text-[var(--text-secondary)] flex items-start gap-2.5">
           <AlertTriangle className="w-4 h-4 text-[var(--accent-warm)] shrink-0 mt-0.5" />
           <p>
-            <strong>Privacy notice:</strong> Exported backup JSON files contain your personal prayer history, dates, and exemption records in readable text. Store them in a private folder in your iPad Files app or personal encrypted storage.
+            <strong>Privacy notice:</strong> Exported JSON backup files contain your personal prayer history, dates, and exemption records in readable text. Store them privately in your Files app.
           </p>
         </div>
 
@@ -709,27 +1013,8 @@ export const SettingsPage: React.FC = () => {
           >
             <Upload className="w-4 h-4" /> Import Backup File
           </button>
-
-          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] ml-auto">
-            <span>Backup reminder:</span>
-            <select
-              value={profile.backupReminderDays}
-              onChange={(e) =>
-                void updateProfileFields({
-                  backupReminderDays: Number(e.target.value),
-                })
-              }
-              className="journal-input !w-auto !min-h-[36px] !py-1 text-xs"
-            >
-              <option value={0}>Off</option>
-              <option value={7}>Every 7 days</option>
-              <option value={14}>Every 14 days</option>
-              <option value={30}>Every 30 days</option>
-            </select>
-          </label>
         </div>
 
-        {/* Import Validation / Preview Box */}
         {importValidation && (
           <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface-alt)] p-4 space-y-3">
             {!importValidation.ok ? (
@@ -747,14 +1032,16 @@ export const SettingsPage: React.FC = () => {
               </div>
             ) : (
               <>
-                <p className="text-sm font-bold">Backup File Preview (Verified v{importValidation.preview.schemaVersion})</p>
+                <p className="text-sm font-bold">
+                  Backup File Preview (Verified v{importValidation.preview.schemaVersion})
+                </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                   <div className="bg-[var(--bg-surface)] rounded-xl p-2.5">
-                    <p className="text-[var(--text-muted)]">Journal Owner</p>
+                    <p className="text-[var(--text-muted)]">Owner</p>
                     <p className="font-semibold">{importValidation.preview.userName}</p>
                   </div>
                   <div className="bg-[var(--bg-surface)] rounded-xl p-2.5">
-                    <p className="text-[var(--text-muted)]">Outstanding Qaza</p>
+                    <p className="text-[var(--text-muted)]">Remaining Qaza</p>
                     <p className="font-rounded font-bold">
                       {importValidation.preview.totalOutstanding.toLocaleString()}
                     </p>
@@ -766,15 +1053,12 @@ export const SettingsPage: React.FC = () => {
                     </p>
                   </div>
                   <div className="bg-[var(--bg-surface)] rounded-xl p-2.5">
-                    <p className="text-[var(--text-muted)]">Stickers / Months</p>
+                    <p className="text-[var(--text-muted)]">XP / Stickers</p>
                     <p className="font-rounded font-bold">
-                      {importValidation.preview.achievementsCount} / {importValidation.preview.monthsCount}
+                      {importValidation.preview.totalXp} XP · {importValidation.preview.achievementsCount}
                     </p>
                   </div>
                 </div>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Importing will replace your current local records on this device. If anything fails during restore, your existing data is automatically rolled back.
-                </p>
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -798,25 +1082,51 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 6. iPad Safari Installation Guide */}
-      <section className="journal-card p-5 sm:p-6 space-y-3">
-        <div className="flex items-center gap-2">
-          <Smartphone className="w-5 h-5 text-[var(--accent-primary)]" />
-          <h2 className="text-2xl font-bold">Install on iPad (Offline App Mode)</h2>
+      {/* 7. Cross-Platform PWA Installation Guide (iPad Safari + Android Chrome) */}
+      <section className="journal-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-[var(--accent-primary)]" />
+            <h2 className="text-2xl font-bold">Install Offline App (iPad, iPhone &amp; Android)</h2>
+          </div>
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={async () => {
+                await installPrompt.prompt();
+                setInstallPrompt(null);
+              }}
+              className="btn-primary !min-h-[38px] text-xs"
+            >
+              Install App Now
+            </button>
+          )}
         </div>
-        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-          iPadOS uses Safari&apos;s Add to Home Screen flow to install web apps for standalone offline use:
-        </p>
-        <ol className="list-decimal list-inside space-y-1.5 text-sm text-[var(--text-primary)] bg-[var(--bg-surface-alt)] rounded-2xl p-4">
-          <li>Open Salah Journal using <strong>Safari</strong> on your iPad.</li>
-          <li>Tap the <strong>Share</strong> button in the Safari toolbar.</li>
-          <li>Select <strong>Add to Home Screen</strong>.</li>
-          <li>Enable <strong>Open as Web App</strong> if shown.</li>
-          <li>Tap <strong>Add</strong> — then launch Salah Journal from your Home Screen even in Airplane Mode.</li>
-        </ol>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs sm:text-sm">
+          <div className="bg-[var(--bg-surface-alt)] rounded-2xl p-4 space-y-1.5">
+            <p className="font-semibold text-[var(--text-primary)]">iPad &amp; iPhone (Safari)</p>
+            <ol className="list-decimal list-inside space-y-1 text-[var(--text-secondary)]">
+              <li>Open Salah Journal in <strong>Safari</strong>.</li>
+              <li>Tap the <strong>Share</strong> button.</li>
+              <li>Select <strong>Add to Home Screen</strong>.</li>
+              <li>Enable <strong>Open as Web App</strong> if shown.</li>
+              <li>Tap <strong>Add</strong> for standalone offline mode.</li>
+            </ol>
+          </div>
+          <div className="bg-[var(--bg-surface-alt)] rounded-2xl p-4 space-y-1.5">
+            <p className="font-semibold text-[var(--text-primary)]">Android &amp; Desktop (Chrome / Edge)</p>
+            <ol className="list-decimal list-inside space-y-1 text-[var(--text-secondary)]">
+              <li>Open Salah Journal in <strong>Chrome</strong> or <strong>Edge</strong>.</li>
+              <li>Tap the browser menu (<strong>⋮</strong>) or install icon in the address bar.</li>
+              <li>Choose <strong>Install app</strong> / <strong>Add to Home screen</strong>.</li>
+              <li>Launch directly from your app drawer offline anytime.</li>
+            </ol>
+          </div>
+        </div>
       </section>
 
-      {/* 7. Recent History Corrections Log */}
+      {/* 8. Recent History Adjustments */}
       {adjustments.length > 0 && (
         <section className="journal-card p-5 sm:p-6 space-y-3">
           <div className="flex items-center justify-between">
@@ -828,7 +1138,7 @@ export const SettingsPage: React.FC = () => {
               Edit in Qaza Journal →
             </Link>
           </div>
-          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
             {adjustments.slice(0, 10).map((adj) => (
               <div
                 key={adj.id}
@@ -844,14 +1154,14 @@ export const SettingsPage: React.FC = () => {
         </section>
       )}
 
-      {/* 8. App Version & Explicit Reset */}
+      {/* 9. App Version & Explicit Reset */}
       <section className="journal-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
           <span>
             Salah Journal <strong>v{APP_VERSION}</strong> · Local Schema{' '}
             <strong>v{CURRENT_SCHEMA_VERSION}</strong>
           </span>
-          <span>100% Client-Side · Zero Cloud Telemetry</span>
+          <span>Zero Cloud Telemetry · Local IndexedDB First</span>
         </div>
 
         <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
@@ -859,7 +1169,7 @@ export const SettingsPage: React.FC = () => {
             Reset Local Journal Data
           </h3>
           <p className="text-xs text-[var(--text-secondary)]">
-            Permanently erases all prayers, exemptions, goals, and stickers on this device. Export a JSON backup first if you may want them back. Type <strong>RESET</strong> below to enable.
+            Permanently erases all local records on this device. Type <strong>RESET</strong> below to enable.
           </p>
           <div className="flex flex-wrap items-center gap-2.5">
             <input

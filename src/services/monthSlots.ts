@@ -176,6 +176,8 @@ export function computeQazaSummary(months: PrayerMonthRecord[]): QazaSummary {
   const unclassifiedByPrayer = createEmptyPrayerCounts();
 
   let clearedMonthsCount = 0;
+  let remainingFullDays = 0;
+  let completedFullDays = 0;
   const yearStats = new Map<number, { missed: number; recovered: number }>();
 
   for (const m of months) {
@@ -184,6 +186,27 @@ export function computeQazaSummary(months: PrayerMonthRecord[]): QazaSummary {
     addIntoCounts(dailyDoneByPrayer, m.dailyDoneCounts);
     addIntoCounts(exemptByPrayer, m.exemptCounts);
     addIntoCounts(unclassifiedByPrayer, m.unclassifiedCounts);
+
+    // Exact date-based countdown:
+    // - A date counts toward remainingFullDays iff it has >= 1 outstanding Qaza ('m') slot.
+    //   Fully exempt days ('x') have 0 'm' slots and are NEVER included.
+    // - A date counts toward completedFullDays iff it has 0 'm' slots AND >= 1 recovered Qaza ('q') slot.
+    const slots = m.slots;
+    for (let day = 0; day < m.daysInMonth; day++) {
+      const base = day * 5;
+      let hasMissed = false;
+      let hasRecovered = false;
+      for (let p = 0; p < 5; p++) {
+        const ch = slots[base + p];
+        if (ch === 'm') hasMissed = true;
+        else if (ch === 'q') hasRecovered = true;
+      }
+      if (hasMissed) {
+        remainingFullDays += 1;
+      } else if (hasRecovered) {
+        completedFullDays += 1;
+      }
+    }
 
     const mMissed = sumPrayerCounts(m.missedCounts);
     const mRecovered = sumPrayerCounts(m.recoveredCounts);
@@ -212,6 +235,12 @@ export function computeQazaSummary(months: PrayerMonthRecord[]): QazaSummary {
   const totalUnclassified = sumPrayerCounts(unclassifiedByPrayer);
   const totalTrackedHistorical = totalOutstanding + totalRecovered;
 
+  // Partial progress: how many prayers on remaining dates are already cleared (recovered/done/exempt)
+  const partialProgressPrayers = Math.max(
+    0,
+    remainingFullDays * 5 - totalOutstanding
+  );
+
   const completionPercent =
     totalTrackedHistorical === 0
       ? totalDailyDone > 0
@@ -227,6 +256,9 @@ export function computeQazaSummary(months: PrayerMonthRecord[]): QazaSummary {
     unclassifiedByPrayer,
     totalOutstanding,
     totalRecovered,
+    remainingFullDays,
+    completedFullDays,
+    partialProgressPrayers,
     totalDailyDone,
     totalExempt,
     totalUnclassified,

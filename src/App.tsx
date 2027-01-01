@@ -2,15 +2,22 @@ import React, { useEffect, useRef } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { registerSW } from 'virtual:pwa-register';
 import { AppShell } from './components/layout/AppShell';
+import { AdhkarPage } from './features/adhkar/AdhkarPage';
 import { DailySalahPage } from './features/daily/DailySalahPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
-import { GoalPlannerPage } from './features/goals/GoalPlannerPage';
 import { OnboardingFlow } from './features/onboarding/OnboardingFlow';
+import { PrivacyPage } from './features/privacy/PrivacyPage';
 import { QazaJournalPage } from './features/qaza/QazaJournalPage';
 import { QuickQazaModal } from './features/qaza/QuickQazaModal';
+import { QuranPage } from './features/quran/QuranPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StickerCollectionPage } from './features/stickers/StickerCollectionPage';
 import { useProfile } from './hooks/useJournalData';
+import {
+  hasUnlockedPassphrase,
+  hasValidAccessToken,
+  runGoogleDriveSync,
+} from './services/syncManager';
 import { useAppStore } from './state/useAppStore';
 
 export const App: React.FC = () => {
@@ -40,6 +47,27 @@ export const App: React.FC = () => {
     }
   }, [setPwaStatus, pushToast]);
 
+  // Trigger optional Google Drive sync on open, foreground return, and online reconnect
+  useEffect(() => {
+    const maybeSync = () => {
+      if (navigator.onLine && hasValidAccessToken() && hasUnlockedPassphrase()) {
+        void runGoogleDriveSync();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') maybeSync();
+    };
+    window.addEventListener('online', maybeSync);
+    window.addEventListener('focus', maybeSync);
+    document.addEventListener('visibilitychange', onVisibility);
+    maybeSync();
+    return () => {
+      window.removeEventListener('online', maybeSync);
+      window.removeEventListener('focus', maybeSync);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -51,35 +79,45 @@ export const App: React.FC = () => {
     );
   }
 
-  if (!profile || !profile.onboardingCompleted) {
-    return <OnboardingFlow onComplete={() => {}} />;
-  }
-
   return (
     <HashRouter>
-      <Routes>
-        <Route
-          path="/"
-          element={
-            <AppShell
-              theme={profile.theme}
-              userName={profile.name}
-              highContrast={profile.highContrast}
-              reducedMotion={profile.reducedMotion}
-              onUpdatePwa={() => void updateSwRef.current?.(true)}
-            />
-          }
-        >
-          <Route index element={<DashboardPage />} />
-          <Route path="daily" element={<DailySalahPage />} />
-          <Route path="qaza" element={<QazaJournalPage />} />
-          <Route path="goals" element={<GoalPlannerPage />} />
-          <Route path="stickers" element={<StickerCollectionPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-      <QuickQazaModal />
+      {!profile || !profile.onboardingCompleted ? (
+        <Routes>
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="*" element={<OnboardingFlow onComplete={() => {}} />} />
+        </Routes>
+      ) : (
+        <>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <AppShell
+                  theme={profile.theme}
+                  userName={profile.name}
+                  highContrast={profile.highContrast}
+                  reducedMotion={profile.reducedMotion}
+                  onUpdatePwa={() => void updateSwRef.current?.(true)}
+                />
+              }
+            >
+              <Route index element={<DashboardPage />} />
+              <Route path="salah" element={<DailySalahPage />} />
+              <Route path="daily" element={<Navigate to="/salah" replace />} />
+              <Route path="qaza" element={<QazaJournalPage />} />
+              <Route path="goals" element={<Navigate to="/qaza?tab=goals" replace />} />
+              <Route path="adhkar" element={<AdhkarPage />} />
+              <Route path="quran" element={<QuranPage />} />
+              <Route path="achievements" element={<StickerCollectionPage />} />
+              <Route path="stickers" element={<Navigate to="/achievements" replace />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="privacy" element={<PrivacyPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+          <QuickQazaModal />
+        </>
+      )}
     </HashRouter>
   );
 };

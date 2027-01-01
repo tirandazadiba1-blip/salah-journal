@@ -1,11 +1,16 @@
+import { getAdhkarByCategory } from '../data/verifiedAdhkar';
 import {
   PRAYER_TYPES,
   type AchievementId,
+  type AdhkarDailyLog,
+  type CustomDhikrLog,
   type EarnedAchievement,
   type GoalSettings,
   type PrayerMonthRecord,
   type QazaSummary,
   type QazaTransaction,
+  type QuranSession,
+  type XpTransaction,
 } from '../domain/types';
 import { formatDateKey, shiftDateKey } from '../utils/dates';
 import { evaluateActiveGoal } from './goalEngine';
@@ -17,7 +22,7 @@ export interface AchievementDefinition {
   description: string;
   requirementLabel: string;
   targetValue: number;
-  category: 'qaza-milestone' | 'daily-consistency' | 'chapter-completion';
+  category: 'qaza-milestone' | 'daily-consistency' | 'chapter-completion' | 'adhkar-dhikr' | 'quran' | 'xp';
 }
 
 export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
@@ -125,6 +130,105 @@ export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
     targetValue: 1,
     category: 'chapter-completion',
   },
+  // Adhkar & Dhikr Achievements
+  {
+    id: 'first-adhkar',
+    title: 'Gentle Whisper',
+    description: 'Completed your very first verified Adhkar card.',
+    requirementLabel: 'Complete 1 Adhkar card',
+    targetValue: 1,
+    category: 'adhkar-dhikr',
+  },
+  {
+    id: 'morning-light',
+    title: 'Morning Light',
+    description: 'Completed every verified Morning Adhkar in one day.',
+    requirementLabel: 'Complete a full Morning Adhkar collection',
+    targetValue: 1,
+    category: 'adhkar-dhikr',
+  },
+  {
+    id: 'evening-peace',
+    title: 'Evening Peace',
+    description: 'Completed every verified Evening Adhkar in one day.',
+    requirementLabel: 'Complete a full Evening Adhkar collection',
+    targetValue: 1,
+    category: 'adhkar-dhikr',
+  },
+  {
+    id: 'dhikr-100',
+    title: 'Hundred Petals',
+    description: 'Recorded 100 cumulative Dhikr and Adhkar repetitions.',
+    requirementLabel: 'Complete 100 Dhikr repetitions',
+    targetValue: 100,
+    category: 'adhkar-dhikr',
+  },
+  {
+    id: 'dhikr-500',
+    title: 'Tranquil Beads',
+    description: 'Recorded 500 cumulative Dhikr and Adhkar repetitions.',
+    requirementLabel: 'Complete 500 Dhikr repetitions',
+    targetValue: 500,
+    category: 'adhkar-dhikr',
+  },
+  {
+    id: 'dhikr-1000',
+    title: 'Heart in Remembrance',
+    description: 'Recorded 1,000 cumulative Dhikr and Adhkar repetitions.',
+    requirementLabel: 'Complete 1,000 Dhikr repetitions',
+    targetValue: 1000,
+    category: 'adhkar-dhikr',
+  },
+  // Quran Achievements
+  {
+    id: 'first-quran',
+    title: 'Open Mushaf',
+    description: 'Completed your first recorded Quran reading session.',
+    requirementLabel: 'Complete 1 Quran reading session',
+    targetValue: 1,
+    category: 'quran',
+  },
+  {
+    id: 'quran-1h',
+    title: 'Hour of Reflection',
+    description: 'Spent 1 full hour reading the Quran.',
+    requirementLabel: 'Read Quran for 1 hour total',
+    targetValue: 60,
+    category: 'quran',
+  },
+  {
+    id: 'quran-10h',
+    title: 'Ten Hours of Light',
+    description: 'Spent 10 cumulative hours reading the Quran.',
+    requirementLabel: 'Read Quran for 10 hours total',
+    targetValue: 600,
+    category: 'quran',
+  },
+  {
+    id: 'quran-30h',
+    title: 'Companion of the Quran',
+    description: 'Spent 30 cumulative hours reading the Quran.',
+    requirementLabel: 'Read Quran for 30 hours total',
+    targetValue: 1800,
+    category: 'quran',
+  },
+  // XP Milestones
+  {
+    id: 'xp-500',
+    title: 'Steady Rhythm',
+    description: 'Reached 500 habit-tracking XP across your daily Ibadah journal.',
+    requirementLabel: 'Accumulate 500 total XP',
+    targetValue: 500,
+    category: 'xp',
+  },
+  {
+    id: 'xp-2500',
+    title: 'Radiant Journal',
+    description: 'Reached 2,500 habit-tracking XP through lasting daily devotion.',
+    requirementLabel: 'Accumulate 2,500 total XP',
+    targetValue: 2500,
+    category: 'xp',
+  },
 ];
 
 export interface AchievementProgressItem {
@@ -144,13 +248,16 @@ export interface AchievementEvalContext {
   trackingStartDate: string;
   todayDateKey: string;
   existingEarned: EarnedAchievement[];
+  adhkarLogs?: AdhkarDailyLog[];
+  customDhikrLogs?: CustomDhikrLog[];
+  quranSessions?: QuranSession[];
+  xpTransactions?: XpTransaction[];
 }
 
 /**
- * Counts the longest consecutive streak (and whether at least 1 peaceful day exists)
- * across the daily tracking range (trackingStartDate .. todayDateKey).
- * A day counts as a "Peaceful Day" when all 5 prayers are either 'd' (daily done) or 'x' (exempt),
- * with at least 1 prayer completed ('d').
+ * Counts consecutive daily completion streak across trackingStartDate..todayDateKey.
+ * IMPORTANT: Fully exempt days (e.g. Menstrual Cycle mode where all 5 prayers are 'x')
+ * NEVER penalize or break a user's streak — they seamlessly bridge across the exemption!
  */
 export function computeDailyCompletionStreak(
   months: PrayerMonthRecord[],
@@ -166,7 +273,6 @@ export function computeDailyCompletionStreak(
   let bestStreak = 0;
   let running = 0;
 
-  // Iterate day by day from trackingStartDate through todayDateKey (bounded safely)
   let cursor = trackingStartDate;
   let guard = 0;
   while (cursor <= todayDateKey && guard < 40000) {
@@ -176,20 +282,24 @@ export function computeDailyCompletionStreak(
     const month = monthMap.get(mKey);
 
     let dayComplete = false;
+    let dayFullyExempt = false;
+
     if (month) {
       const codes = getDaySlotCodes(month, day);
       let completedCount = 0;
+      let exemptCount = 0;
       let allApplicableDone = true;
       for (const p of PRAYER_TYPES) {
         const c = codes[p];
         if (c === 'd') {
           completedCount += 1;
         } else if (c === 'x') {
-          // exempt does not break peaceful day
+          exemptCount += 1;
         } else {
           allApplicableDone = false;
         }
       }
+      dayFullyExempt = exemptCount === 5;
       dayComplete = allApplicableDone && completedCount > 0;
     }
 
@@ -197,8 +307,9 @@ export function computeDailyCompletionStreak(
       hasPeacefulDay = true;
       running += 1;
       if (running > bestStreak) bestStreak = running;
+    } else if (dayFullyExempt) {
+      // Menstrual/exemption day: never breaks or penalizes the streak!
     } else {
-      // Don't break currentStreak on today if today is still in progress
       if (cursor !== todayDateKey) {
         running = 0;
       }
@@ -210,13 +321,28 @@ export function computeDailyCompletionStreak(
   return { hasPeacefulDay, bestStreak, currentStreak: running };
 }
 
-/**
- * Evaluates all 13 achievements, returning:
- * - newlyUnlocked: achievements whose criteria are met and were not previously earned
- * - progress: full progress view for the Sticker Album
- *
- * IMPORTANT: Already-earned achievements are NEVER revoked when a user misses a prayer later.
- */
+function hasCompletedCategoryOnAnyDay(
+  logs: AdhkarDailyLog[],
+  category: 'morning' | 'evening'
+): boolean {
+  const requiredIds = getAdhkarByCategory(category).map((a) => a.id);
+  if (requiredIds.length === 0) return false;
+  const byDate = new Map<string, Set<string>>();
+  for (const log of logs) {
+    if (log.category !== category || !log.completed) continue;
+    let set = byDate.get(log.dateKey);
+    if (!set) {
+      set = new Set();
+      byDate.set(log.dateKey, set);
+    }
+    set.add(log.adhkarId);
+  }
+  for (const completedSet of byDate.values()) {
+    if (requiredIds.every((id) => completedSet.has(id))) return true;
+  }
+  return false;
+}
+
 export function evaluateAchievements(ctx: AchievementEvalContext): {
   newlyUnlocked: AchievementId[];
   progress: AchievementProgressItem[];
@@ -229,7 +355,6 @@ export function evaluateAchievements(ctx: AchievementEvalContext): {
     ctx.todayDateKey
   );
 
-  // Monthly Qaza total per YYYY-MM from non-reverted transactions
   const monthlyRecoveredTotals = new Map<string, number>();
   for (const tx of ctx.transactions) {
     if (tx.revertedAt) continue;
@@ -243,6 +368,28 @@ export function evaluateAchievements(ctx: AchievementEvalContext): {
     ctx.months,
     ctx.trackingStartDate,
     ctx.todayDateKey
+  );
+
+  const adhkarLogs = ctx.adhkarLogs ?? [];
+  const customDhikrLogs = ctx.customDhikrLogs ?? [];
+  const quranSessions = (ctx.quranSessions ?? []).filter((s) => s.status === 'completed');
+  const xpTransactions = ctx.xpTransactions ?? [];
+
+  const completedAdhkarCount = adhkarLogs.filter((l) => l.completed).length;
+  const morningComplete = hasCompletedCategoryOnAnyDay(adhkarLogs, 'morning');
+  const eveningComplete = hasCompletedCategoryOnAnyDay(adhkarLogs, 'evening');
+  const totalDhikrReps =
+    adhkarLogs.reduce((acc, l) => acc + l.count, 0) +
+    customDhikrLogs.reduce((acc, l) => acc + l.count, 0);
+
+  const completedQuranSessions = quranSessions.length;
+  const totalQuranMinutes = Math.floor(
+    quranSessions.reduce((acc, s) => acc + s.durationSeconds, 0) / 60
+  );
+
+  const totalXp = Math.max(
+    0,
+    xpTransactions.reduce((acc, tx) => acc + tx.amount, 0)
   );
 
   const newlyUnlocked: AchievementId[] = [];
@@ -292,6 +439,39 @@ export function evaluateAchievements(ctx: AchievementEvalContext): {
         conditionMet =
           ctx.summary.totalOutstanding === 0 && ctx.summary.totalRecovered > 0;
         break;
+      case 'first-adhkar':
+        currentValue = Math.min(1, completedAdhkarCount);
+        conditionMet = completedAdhkarCount >= 1;
+        break;
+      case 'morning-light':
+        currentValue = morningComplete ? 1 : 0;
+        conditionMet = morningComplete;
+        break;
+      case 'evening-peace':
+        currentValue = eveningComplete ? 1 : 0;
+        conditionMet = eveningComplete;
+        break;
+      case 'dhikr-100':
+      case 'dhikr-500':
+      case 'dhikr-1000':
+        currentValue = totalDhikrReps;
+        conditionMet = totalDhikrReps >= def.targetValue;
+        break;
+      case 'first-quran':
+        currentValue = Math.min(1, completedQuranSessions);
+        conditionMet = completedQuranSessions >= 1;
+        break;
+      case 'quran-1h':
+      case 'quran-10h':
+      case 'quran-30h':
+        currentValue = totalQuranMinutes;
+        conditionMet = totalQuranMinutes >= def.targetValue;
+        break;
+      case 'xp-500':
+      case 'xp-2500':
+        currentValue = totalXp;
+        conditionMet = totalXp >= def.targetValue;
+        break;
     }
 
     const unlocked = Boolean(existing) || conditionMet;
@@ -318,21 +498,6 @@ export function evaluateAchievements(ctx: AchievementEvalContext): {
 
 export function getAchievementById(id: AchievementId): AchievementDefinition {
   return ACHIEVEMENT_CATALOG.find((a) => a.id === id) ?? ACHIEVEMENT_CATALOG[0]!;
-}
-
-/** Utility for checking whether a specific day has all 5 prayers completed/exempt */
-export function isDayPeaceful(
-  month: PrayerMonthRecord | undefined,
-  day: number
-): boolean {
-  if (!month) return false;
-  const codes = getDaySlotCodes(month, day);
-  let doneCount = 0;
-  for (const p of PRAYER_TYPES) {
-    if (codes[p] === 'd') doneCount += 1;
-    else if (codes[p] !== 'x') return false;
-  }
-  return doneCount > 0;
 }
 
 export function getTodayMonthDay(now = new Date()): { monthKey: string; day: number; dateKey: string } {

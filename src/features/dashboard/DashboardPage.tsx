@@ -3,42 +3,70 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Award,
+  BookMarked,
   BookOpen,
+  BookOpenText,
   CalendarCheck2,
   Check,
-  Compass,
-  PlusCircle,
+  CheckCheck,
+  ChevronRight,
+  Clock,
+  Heart,
+  Minus,
+  Plus,
   ShieldAlert,
   Sparkles,
+  XCircle,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { getAdhkarByCategory } from '../../data/verifiedAdhkar';
 import {
   PRAYER_LABELS,
   PRAYER_TYPES,
+  createEmptyPrayerCounts,
+  type AdhkarCategory,
   type DailyPrayerStatus,
+  type PrayerCounts,
   type PrayerType,
   type SlotCode,
 } from '../../domain/types';
+import { XP_DISCLAIMER } from '../../domain/xpConfig';
 import {
+  useAdhkarFavorites,
   useBalanceSnapshots,
+  useCustomDhikrItems,
   useJournalOverview,
   useMonthRecord,
 } from '../../hooks/useJournalData';
 import {
+  toggleAdhkarCompleteAll,
+  toggleAdhkarFavorite,
+  updateAdhkarCount,
+  updateCustomDhikrCount,
+} from '../../services/ibadahService';
+import { AdhkarReadingSheet } from '../adhkar/AdhkarReadingSheet';
+import {
+  logQuickQaza,
   setDailyPrayerStatus,
   syncDailyTrackingAndReview,
+  toggleMenstruationMode,
+  undoSingleQazaToday,
   type UnresolvedDayItem,
 } from '../../services/journalService';
 import { formatDurationEstimate } from '../../services/goalEngine';
 import { getDaySlotCodes, slotCodeToDailyStatus } from '../../services/monthSlots';
+import { scheduleDebouncedSync } from '../../services/syncManager';
 import { useAppStore } from '../../state/useAppStore';
 import { THEMES } from '../../themes/themes';
 import {
@@ -51,6 +79,9 @@ import {
 import { StickerArtwork } from '../../components/artwork/StickerArtwork';
 import { ThemeCornerMotif } from '../../components/artwork/ThemeDecorations';
 
+type WorkspaceMode = 'today' | 'qaza' | 'adhkar';
+type QuickAdhkarTab = 'morning' | 'evening' | 'after-salah' | 'general' | 'custom';
+
 export const DashboardPage: React.FC = () => {
   const {
     profile,
@@ -58,13 +89,35 @@ export const DashboardPage: React.FC = () => {
     summary,
     activeGoal,
     transactions,
+    adhkarLogs,
+    customDhikrLogs,
+    quranSessions,
+    xpTransactions,
+    totalXp,
+    todayXp,
+    levelProgress,
+    activeMenstruation,
     achievementProgress,
     todayKey,
   } = useJournalOverview();
+  const customDhikrItems = useCustomDhikrItems();
+  const adhkarFavorites = useAdhkarFavorites();
   const snapshots = useBalanceSnapshots();
   const todayMonthRec = useMonthRecord(getMonthKeyFromDateKey(todayKey));
-  const { setQuickQazaModalOpen, enqueueCelebrations, pushToast } = useAppStore();
+  const { enqueueCelebrations, pushToast } = useAppStore();
+
+  const [mode, setMode] = useState<WorkspaceMode>('today');
+  const [adhkarTab, setAdhkarTab] = useState<QuickAdhkarTab>('morning');
+  const [openAdhkarId, setOpenAdhkarId] = useState<string | null>(null);
+  const [reviewedDayKey, setReviewedDayKey] = useState<string>(todayKey);
   const [unresolvedDays, setUnresolvedDays] = useState<UnresolvedDayItem[]>([]);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [fullDayCelebration, setFullDayCelebration] = useState(false);
+
+  const favSet = useMemo(
+    () => new Set(adhkarFavorites.map((f) => f.adhkarId)),
+    [adhkarFavorites]
+  );
 
   useEffect(() => {
     void syncDailyTrackingAndReview(todayKey).then((res) => {
@@ -92,24 +145,79 @@ export const DashboardPage: React.FC = () => {
     }
     const applicable = Math.max(0, 5 - exempt);
     const pct = applicable === 0 ? 100 : Math.round((completed / applicable) * 100);
-    return { completed, applicable, pct };
+    return { completed, applicable, exempt, pct };
   }, [todayCodes]);
 
-  const qazaTodayCount = useMemo(() => {
-    return transactions
-      .filter((t) => !t.revertedAt && t.dateKey === todayKey)
-      .reduce((acc, t) => acc + t.totalCount, 0);
+  // Qaza completed today per prayer type
+  const qazaTodayByPrayer = useMemo<PrayerCounts>(() => {
+    const counts = createEmptyPrayerCounts();
+    for (const tx of transactions) {
+      if (tx.revertedAt || tx.dateKey !== todayKey) continue;
+      for (const p of PRAYER_TYPES) {
+        counts[p] += tx.counts[p];
+      }
+    }
+    return counts;
   }, [transactions, todayKey]);
 
-  // Last 7 days daily Salah consistency
+  const todaySnapshot = useMemo(
+    () => snapshots.find((s) => s.dateKey === todayKey) ?? null,
+    [snapshots, todayKey]
+  );
+
+  // Full prayer days recovered today (minimum completed across all 5 prayer types today OR tracked cleared dates)
+  const fullDaysRecoveredToday = useMemo(() => {
+    const minFiveToday = Math.min(
+      qazaTodayByPrayer.fajr,
+      qazaTodayByPrayer.dhuhr,
+      qazaTodayByPrayer.asr,
+      qazaTodayByPrayer.maghrib,
+      qazaTodayByPrayer.isha
+    );
+    return Math.max(minFiveToday, todaySnapshot?.fullDaysRecoveredToday ?? 0);
+  }, [qazaTodayByPrayer, todaySnapshot]);
+
+  // Today Adhkar lookup
+  const todayAdhkarCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of adhkarLogs) {
+      if (l.dateKey === todayKey) map.set(l.adhkarId, l.count);
+    }
+    return map;
+  }, [adhkarLogs, todayKey]);
+
+  const customCountById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of customDhikrItems) {
+      const logId =
+        item.frequency === 'daily' ? `${todayKey}__${item.id}` : `custom__${item.id}`;
+      const match = customDhikrLogs.find((l) => l.id === logId);
+      map.set(item.id, match?.count ?? 0);
+    }
+    return map;
+  }, [customDhikrItems, customDhikrLogs, todayKey]);
+
+  const todayAdhkarCompletedCards = useMemo(
+    () => adhkarLogs.filter((l) => l.dateKey === todayKey && l.completed).length,
+    [adhkarLogs, todayKey]
+  );
+
+  const quranMinutesToday = useMemo(() => {
+    const secs = quranSessions
+      .filter((s) => s.status === 'completed' && s.dateKey === todayKey)
+      .reduce((acc, s) => acc + s.durationSeconds, 0);
+    return Math.floor(secs / 60);
+  }, [quranSessions, todayKey]);
+
+  // Analytics datasets (100% real stored data!)
   const monthMap = useMemo(
     () => new Map(months.map((m) => [m.monthKey, m])),
     [months]
   );
 
-  const weeklyConsistency = useMemo(() => {
-    const days: Array<{ label: string; dateKey: string; done: number; applicable: number }> = [];
+  const weeklySalahConsistency = useMemo(() => {
     const shortDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const rows = [];
     for (let i = 6; i >= 0; i--) {
       const dk = shiftDateKey(todayKey, -i);
       const dObj = new Date(
@@ -128,35 +236,39 @@ export const DashboardPage: React.FC = () => {
           else if (codes[p] === 'x') exempt += 1;
         }
       }
-      days.push({
+      rows.push({
         label: shortDays[dObj.getDay()] ?? '',
         dateKey: dk,
         done,
-        applicable: Math.max(1, 5 - exempt),
+        exempt,
+        applicable: Math.max(0, 5 - exempt),
       });
     }
-    return days;
+    return rows;
   }, [todayKey, monthMap]);
 
-  // Qaza chart series from snapshots (or graceful single point if brand new)
-  const qazaChartData = useMemo(() => {
-    if (snapshots.length >= 2) {
-      return snapshots.slice(-14).map((s) => ({
+  const remainingDaysTrendData = useMemo(
+    () =>
+      snapshots.slice(-30).map((s) => ({
         date: s.dateKey.slice(5),
-        recovered: s.recoveredTotal,
-        outstanding: s.outstandingTotal,
-      }));
+        remainingDays: s.remainingFullDays,
+        remainingPrayers: s.outstandingTotal,
+      })),
+    [snapshots]
+  );
+
+  const weeklyXpData = useMemo(() => {
+    const byDate = new Map<string, number>();
+    for (const tx of xpTransactions) {
+      byDate.set(tx.dateKey, (byDate.get(tx.dateKey) ?? 0) + tx.amount);
     }
-    const baseOut = summary.totalOutstanding + summary.totalRecovered;
-    return [
-      { date: 'Start', recovered: 0, outstanding: baseOut },
-      {
-        date: 'Today',
-        recovered: summary.totalRecovered,
-        outstanding: summary.totalOutstanding,
-      },
-    ];
-  }, [snapshots, summary.totalOutstanding, summary.totalRecovered]);
+    const rows = [];
+    for (let i = 6; i >= 0; i--) {
+      const dk = shiftDateKey(todayKey, -i);
+      rows.push({ day: dk.slice(5), xp: byDate.get(dk) ?? 0 });
+    }
+    return rows;
+  }, [xpTransactions, todayKey]);
 
   const unlockedStickers = useMemo(
     () => achievementProgress.filter((a) => a.unlocked).slice(-4).reverse(),
@@ -171,362 +283,1031 @@ export const DashboardPage: React.FC = () => {
     [achievementProgress]
   );
 
-  const handleToggleTodayPrayer = async (prayer: PrayerType) => {
-    const current = slotCodeToDailyStatus(todayCodes[prayer]);
-    const next: DailyPrayerStatus = current === 'completed' ? 'pending' : 'completed';
-    const { newlyUnlocked } = await setDailyPrayerStatus(todayKey, prayer, next, todayKey);
-    if (newlyUnlocked.length > 0) {
-      enqueueCelebrations(newlyUnlocked);
-    }
-    if (next === 'completed') {
-      pushToast({ title: `${PRAYER_LABELS[prayer]} completed`, description: 'May it be accepted.' });
+  // Handlers
+  const triggerFullDayCelebration = () => {
+    setFullDayCelebration(true);
+    setTimeout(() => setFullDayCelebration(false), 2600);
+  };
+
+  const handleSetTodayPrayer = async (
+    prayer: PrayerType,
+    status: DailyPrayerStatus
+  ) => {
+    const { newlyUnlocked } = await setDailyPrayerStatus(todayKey, prayer, status, todayKey);
+    scheduleDebouncedSync();
+    if (newlyUnlocked.length > 0) enqueueCelebrations(newlyUnlocked);
+    if (status === 'missed') {
+      pushToast({
+        title: `${PRAYER_LABELS[prayer]} marked missed`,
+        description: 'Added to your Qaza countdown automatically.',
+      });
     }
   };
 
-  // Backup reminder check
-  const showBackupReminder = useMemo(() => {
-    if (!profile || !profile.backupReminderDays || profile.backupReminderDays <= 0) return false;
-    const refIso = profile.lastBackupAt ?? profile.createdAt;
-    const daysSince = (Date.now() - new Date(refIso).getTime()) / (1000 * 60 * 60 * 24);
-    return daysSince >= profile.backupReminderDays;
-  }, [profile]);
+  const handleToggleMenstruation = async () => {
+    const next = !Boolean(activeMenstruation);
+    const { newlyUnlocked } = await toggleMenstruationMode(next, todayKey);
+    scheduleDebouncedSync();
+    if (newlyUnlocked.length > 0) enqueueCelebrations(newlyUnlocked);
+    pushToast({
+      title: next ? 'Menstruation mode active' : 'Menstruation mode turned off',
+      description: next
+        ? 'Remaining prayers marked exempt (+5 check-in XP).'
+        : 'Exemption ended cleanly.',
+    });
+  };
+
+  const handleQuickLogOne = async (prayer: PrayerType) => {
+    if (summary.outstandingByPrayer[prayer] <= 0 || busyKey) return;
+    setBusyKey(prayer);
+    try {
+      const prevDays = summary.remainingFullDays;
+      const counts = createEmptyPrayerCounts();
+      counts[prayer] = 1;
+      const { newlyUnlocked } = await logQuickQaza(counts, { todayKey });
+      scheduleDebouncedSync();
+      // Check if this tap just completed a full prayer day!
+      const minAfter =
+        Math.min(
+          qazaTodayByPrayer.fajr + (prayer === 'fajr' ? 1 : 0),
+          qazaTodayByPrayer.dhuhr + (prayer === 'dhuhr' ? 1 : 0),
+          qazaTodayByPrayer.asr + (prayer === 'asr' ? 1 : 0),
+          qazaTodayByPrayer.maghrib + (prayer === 'maghrib' ? 1 : 0),
+          qazaTodayByPrayer.isha + (prayer === 'isha' ? 1 : 0)
+        ) > fullDaysRecoveredToday;
+      if (minAfter || (prevDays > 0 && summary.totalOutstanding === 1)) {
+        triggerFullDayCelebration();
+      }
+      if (newlyUnlocked.length > 0) enqueueCelebrations(newlyUnlocked);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleQuickUndoOne = async (prayer: PrayerType) => {
+    if (qazaTodayByPrayer[prayer] <= 0 || busyKey) return;
+    setBusyKey(`undo-${prayer}`);
+    try {
+      await undoSingleQazaToday(prayer, todayKey);
+      scheduleDebouncedSync();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleLogAllFive = async () => {
+    if (summary.totalOutstanding <= 0 || busyKey) return;
+    setBusyKey('all-five');
+    try {
+      const counts = createEmptyPrayerCounts();
+      for (const p of PRAYER_TYPES) {
+        counts[p] = summary.outstandingByPrayer[p] > 0 ? 1 : 0;
+      }
+      const { appliedCounts, newlyUnlocked } = await logQuickQaza(counts, {
+        todayKey,
+        note: 'Full Qaza day logged',
+      });
+      scheduleDebouncedSync();
+      const total =
+        appliedCounts.fajr +
+        appliedCounts.dhuhr +
+        appliedCounts.asr +
+        appliedCounts.maghrib +
+        appliedCounts.isha;
+      if (total > 0) {
+        triggerFullDayCelebration();
+        pushToast({
+          title: `Full Qaza day recorded (+${total} prayers)`,
+          description: 'Historical calendar dots and countdown updated.',
+        });
+      }
+      if (newlyUnlocked.length > 0) enqueueCelebrations(newlyUnlocked);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleQuickAdhkarTap = async (adhkarId: string, delta: number) => {
+    const res = await updateAdhkarCount(adhkarId, delta, todayKey);
+    scheduleDebouncedSync();
+    if (res.justCompletedCollection) {
+      pushToast({
+        title: 'Adhkar Collection Complete (+20 XP)',
+        description: 'MashaAllah — every verified Adhkar in this collection is done today.',
+      });
+    }
+    if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
+  };
+
+  const handleToggleAdhkarAll = async (adhkarId: string) => {
+    const res = await toggleAdhkarCompleteAll(adhkarId, todayKey);
+    scheduleDebouncedSync();
+    if (res.justCompletedCollection) {
+      pushToast({
+        title: 'Adhkar Collection Complete (+20 XP)',
+        description: 'Every verified Adhkar in this collection is done today.',
+      });
+    }
+    if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
+  };
+
+  const handleQuickCustomTap = async (dhikrId: string, delta: number) => {
+    const res = await updateCustomDhikrCount(dhikrId, delta, { todayKey });
+    scheduleDebouncedSync();
+    if (res.newlyUnlocked.length > 0) enqueueCelebrations(res.newlyUnlocked);
+  };
+
+  const quickAdhkarItems = useMemo(() => {
+    if (adhkarTab === 'custom') return [];
+    return getAdhkarByCategory(adhkarTab as AdhkarCategory);
+  }, [adhkarTab]);
+
+  const openAdhkarIdx = useMemo(
+    () => quickAdhkarItems.findIndex((a) => a.id === openAdhkarId),
+    [quickAdhkarItems, openAdhkarId]
+  );
+  const openAdhkarItem =
+    openAdhkarIdx >= 0 ? quickAdhkarItems[openAdhkarIdx]! : null;
+
+  const qazaTodayTotal =
+    qazaTodayByPrayer.fajr +
+    qazaTodayByPrayer.dhuhr +
+    qazaTodayByPrayer.asr +
+    qazaTodayByPrayer.maghrib +
+    qazaTodayByPrayer.isha;
+
+  const customDailyTargetsTotal = useMemo(
+    () => customDhikrItems.filter((c) => c.frequency === 'daily').length,
+    [customDhikrItems]
+  );
+  const customDailyCompleted = useMemo(
+    () =>
+      customDhikrItems.filter(
+        (c) =>
+          c.frequency === 'daily' &&
+          (customCountById.get(c.id) ?? 0) >= c.targetCount
+      ).length,
+    [customDhikrItems, customCountById]
+  );
+
+  // Reviewed day breakdown for the interactive 7-day history selector
+  const reviewedDayStats = useMemo(() => {
+    const m = monthMap.get(getMonthKeyFromDateKey(reviewedDayKey));
+    const codes = m ? getDaySlotCodes(m, getDayOfDateKey(reviewedDayKey)) : null;
+    let salahDone = 0;
+    let salahExempt = 0;
+    if (codes) {
+      for (const p of PRAYER_TYPES) {
+        if (codes[p] === 'd') salahDone += 1;
+        else if (codes[p] === 'x') salahExempt += 1;
+      }
+    }
+    const qazaDay = transactions
+      .filter((t) => !t.revertedAt && t.dateKey === reviewedDayKey)
+      .reduce((acc, t) => acc + t.totalCount, 0);
+    const adhkarDay = adhkarLogs.filter(
+      (l) => l.dateKey === reviewedDayKey && l.completed
+    ).length;
+    const quranMinsDay = Math.floor(
+      quranSessions
+        .filter((s) => s.status === 'completed' && s.dateKey === reviewedDayKey)
+        .reduce((acc, s) => acc + s.durationSeconds, 0) / 60
+    );
+    return {
+      salahDone,
+      salahApplicable: Math.max(0, 5 - salahExempt),
+      qazaDay,
+      adhkarDay,
+      quranMinsDay,
+    };
+  }, [reviewedDayKey, monthMap, transactions, adhkarLogs, quranSessions]);
 
   return (
-    <div className="space-y-6">
-      {/* Greeting Banner */}
-      <section className="journal-card p-5 sm:p-7 relative overflow-hidden">
+    <div className="space-y-5">
+      {/* 1. PERSONALIZED GREETING */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
+            {formatReadableDate(todayKey)}
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-bold mt-0.5 leading-tight">
+            Assalamu Alaikum, {profile?.name ?? 'Friend'}
+          </h1>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="px-3 py-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold">
+            Lvl {levelProgress.currentLevel.level} · {levelProgress.currentLevel.name} ({totalXp.toLocaleString()} XP)
+          </span>
+        </div>
+      </header>
+
+      {/* 2. SIGNATURE OVERSIZED MAIN QAZA COUNTDOWN (Always Visible Regardless of Mode!) */}
+      <section
+        aria-label="Main Qaza Countdown"
+        className="journal-card p-5 sm:p-7 relative overflow-hidden border-[var(--accent-primary)]/35"
+      >
         <ThemeCornerMotif
           theme={theme}
-          className="w-28 h-28 sm:w-40 sm:h-40 absolute -top-2 -right-2 opacity-25 sm:opacity-75"
+          className="w-32 h-32 sm:w-44 sm:h-44 absolute -top-3 -right-3 opacity-25 sm:opacity-65"
         />
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
-              {formatReadableDate(todayKey)}
-            </p>
-            <h1 className="text-3xl sm:text-5xl font-bold mt-1 leading-tight">
-              Assalamu Alaikum, {profile?.name ?? 'Friend'}
-            </h1>
-            <p className="text-sm text-[var(--text-secondary)] mt-1.5 max-w-xl">
-              {summary.totalOutstanding === 0
-                ? 'Your tracked Qaza balance is clear. Keep nurturing your daily prayers with peace.'
-                : `One gentle step at a time — your daily target is +${activeGoal.dailyExtraTarget} Qaza prayer${activeGoal.dailyExtraTarget === 1 ? '' : 's'} alongside today’s five Salah.`}
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setQuickQazaModalOpen(true)}
-              className="btn-primary"
-            >
-              <PlusCircle className="w-4 h-4" />
-              Quick Qaza Log
-            </button>
-            <Link to="/qaza" className="btn-secondary">
-              <BookOpen className="w-4 h-4" />
-              Open Qaza Journal
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Optional Gentle Reminders */}
-      {(unresolvedDays.length > 0 || showBackupReminder) && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {unresolvedDays.length > 0 && (
-            <Link
-              to="/daily"
-              className="journal-card p-4 flex items-center justify-between gap-3 hover:border-[var(--accent-primary)] transition-colors"
-            >
-              <div className="flex items-center gap-3">
-                <ShieldAlert className="w-5 h-5 text-[var(--accent-warm)] shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold">
-                    {unresolvedDays.length} day{unresolvedDays.length === 1 ? '' : 's'} awaiting end-of-day review
-                  </p>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Tap to confirm unrecorded prayers from earlier days.
-                  </p>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-            </Link>
-          )}
-          {showBackupReminder && (
-            <Link
-              to="/settings"
-              className="journal-card p-4 flex items-center justify-between gap-3 hover:border-[var(--accent-primary)] transition-colors"
-            >
-              <div className="flex items-center gap-3">
-                <Sparkles className="w-5 h-5 text-[var(--accent-primary)] shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold">Time for a local backup</p>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Export a JSON copy to your iPad Files app to keep your records safe.
-                  </p>
-                </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-            </Link>
-          )}
-        </div>
-      )}
-
-      {/* Today's Five Prayers + Daily Progress */}
-      <section className="journal-card p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-2xl font-bold flex items-center gap-2">
-              <CalendarCheck2 className="w-5 h-5 text-[var(--accent-primary)]" />
-              Today&apos;s Obligatory Salah
-            </h2>
-            <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Tap a prayer to check it off, or open Daily Salah for missed/exempt options.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="font-rounded font-bold text-sm px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-              {todayProgress.completed} / {todayProgress.applicable} Done ({todayProgress.pct}%)
-            </span>
-            <Link to="/daily" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
-              Full Tracker →
-            </Link>
-          </div>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="h-2 w-full rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
-          <div
-            className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-300"
-            style={{ width: `${todayProgress.pct}%` }}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          {PRAYER_TYPES.map((prayer) => {
-            const status = slotCodeToDailyStatus(todayCodes[prayer]);
-            const isDone = status === 'completed';
-            const isMissed = status === 'missed';
-            const isExempt = status === 'exempt';
-
-            return (
-              <button
-                key={prayer}
-                type="button"
-                onClick={() => handleToggleTodayPrayer(prayer)}
-                aria-pressed={isDone}
-                className={`rounded-2xl p-3.5 border text-left transition-all min-h-[82px] flex flex-col justify-between cursor-pointer ${
-                  isDone
-                    ? 'bg-[var(--status-done-soft)] border-[var(--status-done)]/50'
-                    : isMissed
-                      ? 'bg-[var(--status-missed-soft)] border-[var(--status-missed)]/40'
-                      : isExempt
-                        ? 'bg-[var(--status-exempt-soft)] border-[var(--status-exempt)]/40'
-                        : 'bg-[var(--bg-surface-alt)]/60 border-[var(--border-subtle)] hover:border-[var(--accent-primary)]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm truncate">{PRAYER_LABELS[prayer]}</span>
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center border shrink-0 ${
-                      isDone
-                        ? 'bg-[var(--status-done)] text-white border-[var(--status-done)]'
-                        : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
-                    }`}
-                  >
-                    {isDone && <Check className="w-3.5 h-3.5" />}
-                  </span>
-                </div>
-                <span className="text-[11px] font-medium text-[var(--text-secondary)] capitalize mt-2">
-                  {status}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Core Qaza KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="journal-card p-4 sm:p-5">
-          <p className="text-xs text-[var(--text-muted)] font-medium">Outstanding Qaza</p>
-          <p className="font-rounded text-2xl sm:text-3xl font-bold mt-1 text-[var(--text-primary)]">
-            {summary.totalOutstanding.toLocaleString()}
-          </p>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            Remaining across all 5 prayers
-          </p>
-        </div>
-
-        <div className="journal-card p-4 sm:p-5">
-          <p className="text-xs text-[var(--text-muted)] font-medium">Recovered Qaza</p>
-          <p className="font-rounded text-2xl sm:text-3xl font-bold mt-1 text-[var(--status-done)]">
-            {summary.totalRecovered.toLocaleString()}
-          </p>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            {summary.completionPercent}% of tracked Qaza cleared
-          </p>
-        </div>
-
-        <div className="journal-card p-4 sm:p-5">
-          <p className="text-xs text-[var(--text-muted)] font-medium">Daily Qaza Target</p>
-          <p className="font-rounded text-2xl sm:text-3xl font-bold mt-1 text-[var(--accent-primary)]">
-            {qazaTodayCount} / {activeGoal.dailyExtraTarget}
-          </p>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            {activeGoal.title} ({activeGoal.weeklyTarget}/wk)
-          </p>
-        </div>
-
-        <div className="journal-card p-4 sm:p-5">
-          <p className="text-xs text-[var(--text-muted)] font-medium">Est. Completion Date</p>
-          <p className="font-rounded text-lg sm:text-xl font-bold mt-1.5 text-[var(--text-primary)] leading-tight">
-            {activeGoal.isComplete
-              ? 'All Clear'
-              : activeGoal.estimatedCompletionDate
-                ? formatShortDate(activeGoal.estimatedCompletionDate)
-                : '—'}
-          </p>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-            Estimate · {formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays)}
-          </p>
-        </div>
-      </section>
-
-      {/* Two-Column Analytics + Weekly Consistency & Stickers */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Qaza Progress Chart */}
-        <section className="journal-card p-5 sm:p-6 lg:col-span-7 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2 mb-4">
+        <div className="relative z-10 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
-              <h2 className="text-2xl font-bold">Qaza Progress Trend</h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Recovered vs. remaining balance over recent journal activity
+              <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent-primary)]">
+                Main Qaza Countdown
               </p>
+              <div className="flex items-baseline gap-3 flex-wrap mt-1">
+                <motion.span
+                  key={summary.remainingFullDays}
+                  initial={{ scale: 0.96, opacity: 0.7 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  className="font-rounded text-5xl sm:text-7xl font-bold tracking-tight text-[var(--text-primary)] leading-none"
+                >
+                  {summary.remainingFullDays.toLocaleString()}
+                </motion.span>
+                <span className="font-journal text-2xl sm:text-3xl font-semibold text-[var(--text-secondary)]">
+                  prayer day{summary.remainingFullDays === 1 ? '' : 's'} remaining
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs sm:text-sm text-[var(--text-secondary)]">
+                <span>
+                  <strong className="font-rounded text-[var(--text-primary)]">
+                    {summary.totalOutstanding.toLocaleString()}
+                  </strong>{' '}
+                  individual Qaza prayers remaining
+                </span>
+                {summary.partialProgressPrayers > 0 && (
+                  <span className="text-[var(--accent-primary)] font-medium">
+                    · {summary.partialProgressPrayers.toLocaleString()} partial prayer
+                    {summary.partialProgressPrayers === 1 ? '' : 's'} cleared on open days
+                  </span>
+                )}
+              </div>
             </div>
-            <Link to="/goals" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline flex items-center gap-1">
-              <Compass className="w-3.5 h-3.5" /> Full Analytics
-            </Link>
-          </div>
 
-          <div className="h-56 w-full min-w-0">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={qazaChartData} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={themeDef.chartColors.grid} />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    borderRadius: '12px',
-                    fontSize: '12px',
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="recovered"
-                  name="Recovered Qaza"
-                  stroke={themeDef.chartColors.primary}
-                  fill={themeDef.chartColors.secondary}
-                  fillOpacity={0.35}
-                  strokeWidth={2.2}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="outstanding"
-                  name="Outstanding Balance"
-                  stroke={themeDef.chartColors.accent}
-                  fill={themeDef.chartColors.muted}
-                  fillOpacity={0.22}
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-
-        {/* Weekly Salah Consistency + Recent Stickers */}
-        <div className="lg:col-span-5 space-y-5">
-          {/* Weekly Consistency */}
-          <section className="journal-card p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xl font-bold">Weekly Salah Consistency</h2>
-              <Link to="/daily" className="text-xs text-[var(--accent-primary)] font-semibold">
-                History →
+            {/* Full Prayer Days Recovered Today Badge */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="journal-card-soft px-4 py-2.5 text-center min-w-[140px]">
+                <p className="text-[11px] text-[var(--text-muted)]">Full Days Recovered Today</p>
+                <p className="font-rounded text-2xl font-bold text-[var(--status-done)]">
+                  {fullDaysRecoveredToday}
+                </p>
+              </div>
+              <Link to="/qaza" className="btn-secondary !min-h-[44px] text-xs">
+                <BookOpen className="w-4 h-4" /> Qaza Calendar
               </Link>
             </div>
-            <div className="grid grid-cols-7 gap-1.5 items-end pt-2">
-              {weeklyConsistency.map((day) => {
-                const ratio = Math.min(1, day.done / day.applicable);
+          </div>
+
+          {/* Gentle Full-Day Recovered Celebration Banner */}
+          <AnimatePresence>
+            {fullDayCelebration && (
+              <motion.div
+                initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="rounded-2xl bg-[var(--status-done-soft)] border border-[var(--status-done)]/40 px-4 py-2.5 flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--status-done)]"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>Alhamdulillah! You just cleared a full Qaza prayer day.</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* 5 Prayer-Specific Remaining Balances */}
+          <div className="grid grid-cols-5 gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            {PRAYER_TYPES.map((p) => (
+              <div
+                key={p}
+                className="rounded-xl bg-[var(--bg-surface-alt)]/80 py-2 px-1.5 text-center"
+              >
+                <p className="text-[10px] sm:text-xs font-medium text-[var(--text-muted)]">
+                  {PRAYER_LABELS[p]}
+                </p>
+                <p className="font-rounded font-bold text-sm sm:text-lg text-[var(--text-primary)] mt-0.5">
+                  {summary.outstandingByPrayer[p].toLocaleString()}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Unresolved Past Days Alert */}
+      {unresolvedDays.length > 0 && (
+        <Link
+          to="/salah"
+          className="journal-card px-4 py-3 flex items-center justify-between gap-3 hover:border-[var(--accent-primary)] transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-[var(--accent-warm)] shrink-0" />
+            <span className="text-xs sm:text-sm font-medium">
+              {unresolvedDays.length} earlier day{unresolvedDays.length === 1 ? '' : 's'} awaiting end-of-day review
+            </span>
+          </div>
+          <ArrowRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+        </Link>
+      )}
+
+      {/* 3. SEGMENTED WORKSPACE TOGGLE: TODAY | QAZA | ADHKAR */}
+      <div
+        role="tablist"
+        aria-label="Daily Ibadah Workspace Mode"
+        className="journal-card p-1.5 grid grid-cols-3 gap-1.5"
+      >
+        {(
+          [
+            { id: 'today', label: 'Today', icon: CalendarCheck2 },
+            { id: 'qaza', label: 'Qaza', icon: Sparkles },
+            { id: 'adhkar', label: 'Adhkar', icon: BookMarked },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = mode === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setMode(tab.id)}
+              className={`min-h-[46px] rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                active
+                  ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 4. SELECTED ACTIVITY CONTROLS */}
+      <section className="journal-card p-4 sm:p-6">
+        {/* === TODAY MODE === */}
+        {mode === 'today' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-bold leading-tight">Today&apos;s Obligatory Salah</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {todayProgress.applicable === 0
+                    ? 'Exempt day (Menstruation mode active)'
+                    : `${todayProgress.completed} of ${todayProgress.applicable} completed (${todayProgress.pct}%)`}
+                </p>
+              </div>
+
+              {/* Single Menstruation Toggle */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(activeMenstruation)}
+                onClick={handleToggleMenstruation}
+                className={`min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold inline-flex items-center gap-2 border transition-colors cursor-pointer ${
+                  activeMenstruation
+                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-surface-alt)] text-[var(--text-secondary)] border-[var(--border-strong)] hover:border-[var(--accent-primary)]'
+                }`}
+              >
+                <Heart className="w-4 h-4" />
+                <span>Menstruation: {activeMenstruation ? 'On' : 'Off'}</span>
+              </button>
+            </div>
+
+            <div className="h-2 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-300"
+                style={{ width: `${todayProgress.pct}%` }}
+              />
+            </div>
+
+            <div className="space-y-2">
+              {PRAYER_TYPES.map((prayer) => {
+                const status = slotCodeToDailyStatus(todayCodes[prayer]);
                 return (
-                  <div key={day.dateKey} className="flex flex-col items-center gap-1.5">
-                    <div className="w-full h-20 rounded-xl bg-[var(--bg-surface-alt)] flex items-end p-1 overflow-hidden">
-                      <div
-                        className="w-full rounded-lg bg-[var(--accent-primary)] transition-all duration-300"
-                        style={{ height: `${Math.max(8, Math.round(ratio * 100))}%`, opacity: day.done > 0 ? 1 : 0.2 }}
-                        title={`${day.dateKey}: ${day.done}/${day.applicable}`}
-                      />
+                  <div
+                    key={prayer}
+                    className={`rounded-2xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      status === 'completed'
+                        ? 'bg-[var(--status-done-soft)]/55 border-[var(--status-done)]/40'
+                        : status === 'missed'
+                          ? 'bg-[var(--status-missed-soft)]/50 border-[var(--status-missed)]/40'
+                          : status === 'exempt'
+                            ? 'bg-[var(--status-exempt-soft)]/55 border-[var(--status-exempt)]/40'
+                            : 'bg-[var(--bg-surface-alt)]/45 border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSetTodayPrayer(
+                            prayer,
+                            status === 'completed' ? 'pending' : 'completed'
+                          )
+                        }
+                        aria-label={`Toggle ${PRAYER_LABELS[prayer]} completed`}
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 cursor-pointer ${
+                          status === 'completed'
+                            ? 'bg-[var(--status-done)] text-white border-[var(--status-done)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <Check className="w-4 h-4" />
+                      </button>
+                      <div>
+                        <p className="font-semibold text-sm sm:text-base">{PRAYER_LABELS[prayer]}</p>
+                        <p className="text-[11px] capitalize text-[var(--text-muted)]">{status}</p>
+                      </div>
                     </div>
-                    <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                      {day.label}
-                    </span>
+
+                    <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center">
+                      {(
+                        [
+                          { id: 'pending', label: 'Pending', icon: Clock },
+                          { id: 'completed', label: 'Done', icon: Check },
+                          { id: 'missed', label: 'Missed', icon: XCircle },
+                        ] as const
+                      ).map((opt) => {
+                        const Icon = opt.icon;
+                        const active = status === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => void handleSetTodayPrayer(prayer, opt.id)}
+                            aria-pressed={active}
+                            className={`min-h-[38px] px-2.5 py-1 rounded-xl text-xs font-medium flex items-center justify-center gap-1 border cursor-pointer ${
+                              active
+                                ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] border-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })}
             </div>
-          </section>
+          </div>
+        )}
 
-          {/* Recent Achievements */}
-          <section className="journal-card p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xl font-bold flex items-center gap-1.5">
-                <Award className="w-5 h-5 text-[var(--accent-primary)]" />
-                Sticker Album
-              </h2>
-              <Link to="/stickers" className="text-xs text-[var(--accent-primary)] font-semibold">
-                View All ({achievementProgress.filter((a) => a.unlocked).length}/{achievementProgress.length}) →
+        {/* === QAZA MODE === */}
+        {mode === 'qaza' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-bold leading-tight">Quick Log Qaza</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  One tap logs a Qaza prayer immediately and fills your oldest historical calendar dot.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={summary.totalOutstanding === 0 || busyKey !== null}
+                onClick={handleLogAllFive}
+                className="btn-primary !min-h-[42px] text-xs"
+              >
+                <CheckCheck className="w-4 h-4" /> Log all five Qaza prayers
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {PRAYER_TYPES.map((prayer) => {
+                const rem = summary.outstandingByPrayer[prayer];
+                const doneToday = qazaTodayByPrayer[prayer];
+                return (
+                  <div
+                    key={prayer}
+                    className="journal-card-soft px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm sm:text-base">{PRAYER_LABELS[prayer]}</p>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        <strong className="font-rounded text-[var(--text-primary)]">
+                          {rem.toLocaleString()}
+                        </strong>{' '}
+                        remaining ·{' '}
+                        <span className="text-[var(--status-done)] font-medium">
+                          {doneToday} completed today
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={doneToday <= 0 || busyKey !== null}
+                        onClick={() => void handleQuickUndoOne(prayer)}
+                        aria-label={`Undo one ${PRAYER_LABELS[prayer]} Qaza`}
+                        className="w-10 h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={rem <= 0 || busyKey !== null}
+                        onClick={() => void handleQuickLogOne(prayer)}
+                        aria-label={`Log one ${PRAYER_LABELS[prayer]} Qaza`}
+                        className="min-w-[48px] h-10 px-3 rounded-xl bg-[var(--accent-primary)] text-[var(--text-on-accent)] font-semibold text-xs inline-flex items-center justify-center gap-1 hover:bg-[var(--accent-primary-hover)] disabled:opacity-35 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" /> +1
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* === ADHKAR MODE === */}
+        {mode === 'adhkar' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-2xl font-bold leading-tight">Quick Adhkar &amp; Dhikr</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Verified Sahih al-Bukhari &amp; Sahih Muslim Adhkar plus your custom Dhikr counters.
+                </p>
+              </div>
+              <Link to="/adhkar" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
+                Full Adhkar &amp; Tasbih →
               </Link>
             </div>
 
-            {unlockedStickers.length > 0 ? (
-              <div className="flex items-center gap-3 overflow-x-auto pb-1">
-                {unlockedStickers.map((item) => (
-                  <div
-                    key={item.definition.id}
-                    className="shrink-0 flex flex-col items-center text-center w-20"
-                  >
-                    <StickerArtwork
-                      id={item.definition.id}
-                      unlocked={true}
-                      className="w-16 h-16"
-                    />
-                    <span className="text-[11px] font-medium mt-1 leading-tight">
-                      {item.definition.title}
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'morning', label: 'Morning' },
+                  { id: 'evening', label: 'Evening' },
+                  { id: 'after-salah', label: 'After Salah' },
+                  { id: 'general', label: 'General' },
+                  { id: 'custom', label: `Custom (${customDhikrItems.length})` },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setAdhkarTab(t.id)}
+                  className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    adhkarTab === t.id
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-surface-alt)] text-[var(--text-secondary)] border-transparent'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {adhkarTab === 'custom' ? (
+              customDhikrItems.length === 0 ? (
+                <div className="journal-card-soft p-5 text-center space-y-2">
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    No custom Dhikr counters yet.
+                  </p>
+                  <Link to="/adhkar" className="btn-secondary !min-h-[38px] text-xs">
+                    Create Custom Dhikr
+                  </Link>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {customDhikrItems.map((item) => {
+                    const count = customCountById.get(item.id) ?? 0;
+                    return (
+                      <div
+                        key={item.id}
+                        className="journal-card-soft px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-sm truncate">{item.name}</p>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Personal target: {count}/{item.targetCount}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={count <= 0}
+                            onClick={() => void handleQuickCustomTap(item.id, -1)}
+                            aria-label={`Undo ${item.name}`}
+                            className="w-9 h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleQuickCustomTap(item.id, 1)}
+                            className="btn-primary !min-h-[38px] !py-1 !px-3 text-xs font-rounded"
+                          >
+                            +1 ({count}/{item.targetCount})
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                {quickAdhkarItems.map((item) => {
+                  const count = todayAdhkarCountMap.get(item.id) ?? 0;
+                  const done = count >= item.prescribedCount;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`journal-card-soft p-3 flex items-center gap-3 transition-colors hover:border-[var(--accent-primary)]/60 ${
+                        done ? 'bg-[var(--status-done-soft)]/40 border-[var(--status-done)]/45' : ''
+                      }`}
+                    >
+                      {/* Circular One-Tap Completion Control */}
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAdhkarAll(item.id)}
+                        aria-label={
+                          done
+                            ? `Uncheck ${item.title}`
+                            : `Complete all repetitions of ${item.title}`
+                        }
+                        aria-pressed={done}
+                        className={`w-10 h-10 rounded-full border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          done
+                            ? 'bg-[var(--status-done)] border-[var(--status-done)] text-white'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]'
+                        }`}
+                      >
+                        {done ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <span className="text-[10px] font-rounded font-bold">
+                            {count}/{item.prescribedCount}
+                          </span>
+                        )}
+                      </button>
+
+                      {/* Tappable Entry -> Opens Expanded Adhkar Reading Sheet */}
+                      <button
+                        type="button"
+                        aria-label={`Read and count ${item.title}`}
+                        onClick={() => setOpenAdhkarId(item.id)}
+                        className="flex-1 min-w-0 text-left space-y-0.5 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold text-sm leading-snug truncate">
+                            {item.title}
+                          </p>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                        </div>
+                        <p
+                          dir="rtl"
+                          lang="ar"
+                          className="font-arabic text-base text-right truncate text-[var(--text-secondary)]"
+                        >
+                          {item.arabic}
+                        </p>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[var(--accent-primary)] font-medium">
+                            {item.sourceCollection} {item.referenceNumber}
+                          </span>
+                          <span className="font-rounded text-[var(--text-muted)]">
+                            {count}/{item.prescribedCount}
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 5. COMBINED DAILY ACTIVITY & GOALS + ANALYTICS (Real Stored Data Only!) */}
+      <section className="space-y-4">
+        {/* Combined Daily Goals Progress Across All 5 Ibadah Pillars */}
+        <div className="journal-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-2xl font-bold">Daily Activity &amp; Goals</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Completed vs. remaining goals today across Salah, Qaza, Adhkar, Custom Dhikr, and Quran
+              </p>
+            </div>
+            <Link to="/qaza?tab=goals" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
+              {activeGoal.isComplete
+                ? 'Qaza Complete'
+                : `Est: ${formatDurationEstimate(activeGoal.estimatedYears, activeGoal.estimatedMonths, activeGoal.estimatedDays, activeGoal.estimatedRemainingDays)} (${activeGoal.estimatedCompletionDate ? formatShortDate(activeGoal.estimatedCompletionDate) : '—'})`} →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {[
+              {
+                label: 'Salah',
+                done: todayProgress.completed,
+                target: todayProgress.applicable,
+                unit: todayProgress.applicable === 0 ? 'Exempt' : 'prayers',
+                to: '/salah',
+              },
+              {
+                label: 'Qaza',
+                done: qazaTodayTotal,
+                target: activeGoal.dailyExtraTarget,
+                unit: 'prayers',
+                to: '/qaza',
+              },
+              {
+                label: 'Adhkar',
+                done: todayAdhkarCompletedCards,
+                target: 7,
+                unit: 'cards',
+                to: '/adhkar',
+              },
+              {
+                label: 'Custom Dhikr',
+                done: customDailyCompleted,
+                target: customDailyTargetsTotal,
+                unit: customDailyTargetsTotal === 0 ? 'none set' : 'targets',
+                to: '/adhkar',
+              },
+              {
+                label: 'Quran',
+                done: quranMinutesToday,
+                target: profile?.dailyQuranGoalMinutes ?? 15,
+                unit: 'min',
+                to: '/quran',
+              },
+            ].map((g) => {
+              const pct =
+                g.target <= 0
+                  ? g.label === 'Salah'
+                    ? 100
+                    : 0
+                  : Math.min(100, Math.round((g.done / g.target) * 100));
+              const remaining = Math.max(0, g.target - g.done);
+              return (
+                <Link
+                  key={g.label}
+                  to={g.to}
+                  className="journal-card-soft p-3 space-y-1.5 hover:border-[var(--accent-primary)] transition-colors"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[var(--text-primary)]">{g.label}</span>
+                    <span className="font-rounded font-bold text-[var(--accent-primary)]">
+                      {g.target > 0 ? `${g.done}/${g.target}` : g.unit}
                     </span>
                   </div>
-                ))}
+                  <div className="h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    {g.target <= 0
+                      ? g.unit
+                      : remaining === 0
+                        ? 'Daily goal met'
+                        : `${remaining} ${g.unit} left`}
+                  </p>
+                </Link>
+              );
+            })}
+          </div>
+
+          {/* Interactive Recent 7-Day Activity Review Strip */}
+          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[var(--text-secondary)]">
+                Review Recent Days ({reviewedDayKey === todayKey ? 'Today' : formatShortDate(reviewedDayKey)})
+              </span>
+              <span className="text-[var(--text-muted)]">
+                Salah {reviewedDayStats.salahApplicable === 0 ? 'Exempt' : `${reviewedDayStats.salahDone}/${reviewedDayStats.salahApplicable}`} · Qaza +{reviewedDayStats.qazaDay} · Adhkar {reviewedDayStats.adhkarDay} · Quran {reviewedDayStats.quranMinsDay}m
+              </span>
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {weeklySalahConsistency.map((d) => {
+                const selected = d.dateKey === reviewedDayKey;
+                const pct =
+                  d.applicable === 0 ? 100 : Math.round((d.done / d.applicable) * 100);
+                return (
+                  <button
+                    key={d.dateKey}
+                    type="button"
+                    onClick={() => setReviewedDayKey(d.dateKey)}
+                    className={`rounded-xl p-1.5 border text-center transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/60'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-alt)]/50 hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <p className="text-[10px] text-[var(--text-muted)]">{d.label}</p>
+                    <p className="font-rounded font-bold text-xs">{Number(d.dateKey.slice(8, 10))}</p>
+                    <div className="h-1.5 rounded-full bg-[var(--bg-surface)] mt-1 overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--accent-primary)]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Remaining Qaza Days Over Time Graph */}
+          <div className="journal-card p-5 lg:col-span-6 space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold">Remaining Prayer Days Over Time</h2>
+              <Link to="/qaza?tab=goals" className="text-xs font-semibold text-[var(--accent-primary)]">
+                All Charts →
+              </Link>
+            </div>
+            {remainingDaysTrendData.length === 0 ? (
+              <div className="h-44 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
+                Snapshots build automatically as you record Qaza and daily prayers.
               </div>
             ) : (
-              <p className="text-xs text-[var(--text-secondary)]">
-                Complete your first Qaza or a peaceful day of Salah to unlock your very first collectible sticker!
-              </p>
-            )}
-
-            {nextSticker && (
-              <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
-                <span className="text-[var(--text-muted)] truncate">
-                  Next: <strong className="text-[var(--text-primary)]">{nextSticker.definition.title}</strong>
-                </span>
-                <span className="font-rounded font-bold text-[var(--accent-primary)] shrink-0">
-                  {nextSticker.percent}%
-                </span>
+              <div className="h-44 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={remainingDaysTrendData} margin={{ top: 6, right: 10, left: -14, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={themeDef.chartColors.grid} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="remainingDays"
+                      name="Remaining Prayer Days"
+                      stroke={themeDef.chartColors.primary}
+                      fill={themeDef.chartColors.secondary}
+                      fillOpacity={0.35}
+                      strokeWidth={2.2}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
               </div>
             )}
-          </section>
+          </div>
+
+          {/* Weekly XP & Daily Salah Consistency */}
+          <div className="journal-card p-5 lg:col-span-6 space-y-4">
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-xl font-bold">Daily &amp; Weekly XP</h2>
+                <span className="text-xs font-rounded font-bold text-[var(--accent-primary)]">
+                  +{todayXp} today · {totalXp.toLocaleString()} total
+                </span>
+              </div>
+              {totalXp === 0 ? (
+                <div className="h-28 rounded-2xl bg-[var(--bg-surface-alt)]/60 flex items-center justify-center text-xs text-[var(--text-muted)] p-3 text-center">
+                  Complete Salah, Qaza, Adhkar, or Quran reading to chart your weekly XP.
+                </div>
+              ) : (
+                <div className="h-28 w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={weeklyXpData} margin={{ top: 4, right: 6, left: -22, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={themeDef.chartColors.grid} />
+                      <XAxis dataKey="day" tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
+                      <YAxis tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          borderRadius: '12px',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Bar dataKey="xp" name="XP" fill={themeDef.chartColors.primary} radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              <p className="text-[10px] text-[var(--text-muted)] mt-1">{XP_DISCLAIMER}</p>
+            </div>
+
+            {/* 7-Day Daily Salah Consistency */}
+            <div className="pt-2 border-t border-[var(--border-subtle)]">
+              <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
+                7-Day Daily Salah Consistency
+              </p>
+              <div className="grid grid-cols-7 gap-1.5">
+                {weeklySalahConsistency.map((d) => {
+                  const pct =
+                    d.applicable === 0
+                      ? 100
+                      : Math.round((d.done / d.applicable) * 100);
+                  return (
+                    <div key={d.dateKey} className="text-center">
+                      <div className="h-10 rounded-lg bg-[var(--bg-surface-alt)] flex items-end p-0.5 overflow-hidden">
+                        <div
+                          className="w-full rounded bg-[var(--accent-primary)]"
+                          style={{
+                            height: `${Math.max(12, pct)}%`,
+                            opacity: d.done > 0 || d.exempt === 5 ? 0.95 : 0.15,
+                          }}
+                          title={`${d.dateKey}: ${d.applicable === 0 ? 'Exempt' : `${d.done}/${d.applicable}`}`}
+                        />
+                      </div>
+                      <span className="text-[10px] text-[var(--text-muted)]">{d.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
+
+      {/* 6. RECENT ACHIEVEMENT STICKERS */}
+      <section className="journal-card p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl font-bold flex items-center gap-2">
+            <Award className="w-5 h-5 text-[var(--accent-primary)]" />
+            Recent Achievement Stickers
+          </h2>
+          <Link to="/achievements" className="text-xs font-semibold text-[var(--accent-primary)] hover:underline">
+            View All ({achievementProgress.filter((a) => a.unlocked).length}/{achievementProgress.length}) →
+          </Link>
+        </div>
+
+        {unlockedStickers.length > 0 ? (
+          <div className="flex items-center gap-4 overflow-x-auto pb-1">
+            {unlockedStickers.map((item) => (
+              <div key={item.definition.id} className="shrink-0 flex flex-col items-center text-center w-20">
+                <StickerArtwork id={item.definition.id} unlocked={true} className="w-16 h-16" />
+                <span className="text-[11px] font-medium mt-1 leading-tight">
+                  {item.definition.title}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="journal-card-soft p-4 flex items-center gap-3">
+            <BookOpenText className="w-5 h-5 text-[var(--accent-primary)] shrink-0 opacity-75" />
+            <p className="text-xs text-[var(--text-secondary)]">
+              Stickers unlock as you genuinely complete Qaza prayers, daily Salah, Adhkar, and Quran sessions.
+            </p>
+          </div>
+        )}
+
+        {nextSticker && (
+          <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
+            <span className="text-[var(--text-muted)]">
+              Next milestone: <strong className="text-[var(--text-primary)]">{nextSticker.definition.title}</strong>
+            </span>
+            <span className="font-rounded font-bold text-[var(--accent-primary)]">
+              {nextSticker.percent}%
+            </span>
+          </div>
+        )}
+      </section>
+
+      {/* Expanded Adhkar Reading Sheet / Dialog (Mobile Bottom Sheet, iPad/Desktop Modal) */}
+      <AdhkarReadingSheet
+        item={openAdhkarItem}
+        count={openAdhkarItem ? todayAdhkarCountMap.get(openAdhkarItem.id) ?? 0 : 0}
+        isFavorite={openAdhkarItem ? favSet.has(openAdhkarItem.id) : false}
+        hasNext={
+          openAdhkarIdx >= 0 && openAdhkarIdx < quickAdhkarItems.length - 1
+        }
+        onClose={() => setOpenAdhkarId(null)}
+        onIncrement={() =>
+          openAdhkarItem && void handleQuickAdhkarTap(openAdhkarItem.id, 1)
+        }
+        onUndo={() =>
+          openAdhkarItem && void handleQuickAdhkarTap(openAdhkarItem.id, -1)
+        }
+        onToggleCompleteAll={() =>
+          openAdhkarItem && void handleToggleAdhkarAll(openAdhkarItem.id)
+        }
+        onToggleFavorite={() =>
+          openAdhkarItem && void toggleAdhkarFavorite(openAdhkarItem.id)
+        }
+        onNext={() => {
+          const next = quickAdhkarItems[openAdhkarIdx + 1];
+          if (next) setOpenAdhkarId(next.id);
+        }}
+      />
     </div>
   );
 };

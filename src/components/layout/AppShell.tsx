@@ -1,14 +1,16 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Award,
+  BookMarked,
   BookOpen,
+  BookOpenText,
   CalendarCheck2,
   ChevronLeft,
   ChevronRight,
-  Compass,
-  LayoutDashboard,
-  PlusCircle,
+  Cloud,
+  CloudOff,
+  Home,
   RefreshCw,
   Settings,
   Sparkles,
@@ -19,6 +21,10 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { ThemeId } from '../../domain/types';
 import { getAchievementById } from '../../services/achievementEngine';
 import { markAchievementsSeen } from '../../services/journalService';
+import {
+  subscribeSyncStatus,
+  type SyncUiStatus,
+} from '../../services/syncManager';
 import { useAppStore } from '../../state/useAppStore';
 import { applyThemeToDocument } from '../../themes/themes';
 import { StickerArtwork } from '../artwork/StickerArtwork';
@@ -32,14 +38,33 @@ interface AppShellProps {
   onUpdatePwa?: () => void;
 }
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', shortLabel: 'Home', icon: LayoutDashboard },
-  { to: '/daily', label: 'Daily Salah', shortLabel: 'Daily', icon: CalendarCheck2 },
-  { to: '/qaza', label: 'Qaza Journal', shortLabel: 'Qaza', icon: BookOpen },
-  { to: '/goals', label: 'Goal Planner', shortLabel: 'Goals', icon: Compass },
-  { to: '/stickers', label: 'Sticker Collection', shortLabel: 'Stickers', icon: Award },
-  { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings },
+const SIDEBAR_NAV_ITEMS = [
+  { to: '/', label: 'Home', icon: Home },
+  { to: '/salah', label: 'Salah', icon: CalendarCheck2 },
+  { to: '/qaza', label: 'Qaza Journal', icon: BookOpen },
+  { to: '/adhkar', label: 'Adhkar & Dhikr', icon: BookMarked },
+  { to: '/quran', label: 'Quran', icon: BookOpenText },
+  { to: '/achievements', label: 'Achievements', icon: Award },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ];
+
+// Clean, uncluttered 5-tab mobile bottom bar (Achievements & Settings live neatly in mobile top bar!)
+const MOBILE_BOTTOM_NAV = [
+  { to: '/', label: 'Home', icon: Home },
+  { to: '/salah', label: 'Salah', icon: CalendarCheck2 },
+  { to: '/qaza', label: 'Qaza', icon: BookOpen },
+  { to: '/adhkar', label: 'Adhkar', icon: BookMarked },
+  { to: '/quran', label: 'Quran', icon: BookOpenText },
+];
+
+const SYNC_STATUS_LABEL: Record<SyncUiStatus, string> = {
+  'saved-locally': 'Saved locally',
+  syncing: 'Synchronizing…',
+  synced: 'Everything synced',
+  offline: 'Offline',
+  'reconnect-required': 'Reconnection required',
+  failed: 'Sync failed — retry',
+};
 
 export const AppShell: React.FC<AppShellProps> = ({
   theme,
@@ -52,7 +77,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   const {
     sidebarCollapsed,
     toggleSidebar,
-    setQuickQazaModalOpen,
     celebrationQueue,
     dismissCelebration,
     toasts,
@@ -60,7 +84,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     pwaNeedRefresh,
   } = useAppStore();
 
-  const [isOffline, setIsOffline] = React.useState(!navigator.onLine);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [syncStatus, setSyncStatus] = useState<SyncUiStatus>('saved-locally');
 
   useEffect(() => {
     applyThemeToDocument(theme, { highContrast, reducedMotion });
@@ -75,9 +100,11 @@ export const AppShell: React.FC<AppShellProps> = ({
     const onOffline = () => setIsOffline(true);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    const unsub = subscribeSyncStatus((st) => setSyncStatus(st));
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      unsub();
     };
   }, []);
 
@@ -91,13 +118,17 @@ export const AppShell: React.FC<AppShellProps> = ({
     void markAchievementsSeen();
   };
 
+  const effectiveSyncLabel = isOffline
+    ? 'Offline'
+    : SYNC_STATUS_LABEL[syncStatus];
+
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)] safe-top">
-      {/* Desktop / iPad Collapsible Sidebar */}
+      {/* Desktop / Tablet Collapsible Sidebar */}
       <aside
         aria-label="Primary navigation"
         className={`hidden md:flex flex-col shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-all duration-200 sticky top-0 h-screen safe-left ${
-          sidebarCollapsed ? 'w-[84px]' : 'w-[258px]'
+          sidebarCollapsed ? 'w-[82px]' : 'w-[250px]'
         }`}
       >
         <div className="p-4 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]">
@@ -126,8 +157,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {SIDEBAR_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -136,7 +167,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 end={item.to === '/'}
                 title={sidebarCollapsed ? item.label : undefined}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3.5 py-3 rounded-2xl text-sm font-medium transition-all min-h-[46px] ${
+                  `flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-all min-h-[44px] ${
                     isActive
                       ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-sm'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -151,22 +182,26 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         <div className="p-3 border-t border-[var(--border-subtle)] space-y-2">
-          <button
-            type="button"
-            onClick={() => setQuickQazaModalOpen(true)}
-            className={`btn-secondary w-full ${sidebarCollapsed ? 'px-0' : ''}`}
-            title="Quick Qaza Log"
-          >
-            <PlusCircle className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>Log Qaza</span>}
-          </button>
+          {!sidebarCollapsed && (
+            <NavLink
+              to="/settings"
+              className="flex items-center gap-2 text-xs px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] transition-colors"
+            >
+              {isOffline ? (
+                <CloudOff className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+              ) : (
+                <Cloud className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+              )}
+              <span className="truncate font-medium">{effectiveSyncLabel}</span>
+            </NavLink>
+          )}
           {!sidebarCollapsed && (
             <div className="relative rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3 pr-10 overflow-hidden">
               <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                100% On-Device Privacy
+                Private &amp; Auto-Saved
               </p>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug relative z-10">
-                All prayers &amp; notes stay privately inside your device.
+                Saved instantly on your device; optional encrypted Drive sync.
               </p>
               <ThemeCornerMotif theme={theme} className="w-12 h-12 absolute -right-1 -bottom-1 opacity-35" />
             </div>
@@ -176,8 +211,8 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Mobile Header + Status Banners */}
-        <header className="md:hidden sticky top-0 z-30 bg-[var(--bg-sidebar)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-4 py-3 flex items-center justify-between gap-2">
+        {/* Clean Mobile Header with quick access to Achievements & Settings */}
+        <header className="md:hidden sticky top-0 z-30 bg-[var(--bg-sidebar)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
               <ThemeMiniBadgeIcon theme={theme} className="w-5 h-5" />
@@ -186,28 +221,49 @@ export const AppShell: React.FC<AppShellProps> = ({
               <p className="font-journal text-lg font-bold leading-tight truncate">
                 Salah Journal
               </p>
-              <p className="text-[11px] text-[var(--text-muted)] truncate">
-                {NAV_ITEMS.find((n) => (n.to === '/' ? location.pathname === '/' : location.pathname.startsWith(n.to)))?.label ?? 'Journal'}
+              <p className="text-[10px] text-[var(--text-muted)] truncate">
+                {effectiveSyncLabel}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setQuickQazaModalOpen(true)}
-            className="btn-primary !min-h-[38px] !py-1.5 !px-3 text-xs"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Log Qaza</span>
-          </button>
+
+          <div className="flex items-center gap-1.5">
+            <NavLink
+              to="/achievements"
+              aria-label="Achievements"
+              className={({ isActive }) =>
+                `w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
+                  isActive
+                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                }`
+              }
+            >
+              <Award className="w-4 h-4" />
+            </NavLink>
+            <NavLink
+              to="/settings"
+              aria-label="Settings"
+              className={({ isActive }) =>
+                `w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
+                  isActive
+                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                }`
+              }
+            >
+              <Settings className="w-4 h-4" />
+            </NavLink>
+          </div>
         </header>
 
-        {/* Offline / PWA Update Notices */}
+        {/* Offline / PWA Update Banners */}
         {(isOffline || pwaNeedRefresh) && (
           <div className="px-4 md:px-8 pt-3 flex flex-wrap gap-2">
             {isOffline && (
               <div className="inline-flex items-center gap-2 text-xs font-medium px-3.5 py-2 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--border-subtle)]">
                 <WifiOff className="w-3.5 h-3.5" />
-                <span>Offline mode active — all journal features work locally</span>
+                <span>Offline mode active — all changes save locally</span>
               </div>
             )}
             {pwaNeedRefresh && onUpdatePwa && (
@@ -226,18 +282,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 md:pb-10">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 md:pb-10">
           <Outlet />
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Uncluttered 5-Tab Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] safe-bottom"
       >
-        <div className="grid grid-cols-6 gap-0.5 px-1.5 py-1.5">
-          {NAV_ITEMS.map((item) => {
+        <div className="grid grid-cols-5 gap-1 px-2 py-1.5">
+          {MOBILE_BOTTOM_NAV.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -245,7 +301,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl min-h-[48px] text-[10px] font-medium transition-colors ${
+                  `flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl min-h-[50px] text-[11px] font-medium transition-colors ${
                     isActive
                       ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
                       : 'text-[var(--text-muted)]'
@@ -253,7 +309,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 }
               >
                 <Icon className="w-4 h-4" />
-                <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
+                <span className="truncate max-w-full px-0.5">{item.label}</span>
               </NavLink>
             );
           })}
@@ -316,7 +372,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <ThemeCornerMotif
                 theme={theme}
-                className="w-24 h-24 absolute -top-3 -right-3 opacity-60"
+                className="w-24 h-24 absolute -top-3 -right-3 opacity-55"
               />
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-[var(--accent-warm-soft)] text-[var(--accent-primary)]">
                 <Sparkles className="w-3.5 h-3.5" />

@@ -59,35 +59,35 @@ const MiniMonthCard: React.FC<{
   };
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 flex flex-col">
-      <div className="flex items-center justify-between gap-1 mb-2 pb-1.5 border-b border-[var(--border-subtle)]">
-        <span className="font-journal text-lg font-bold leading-none">
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 flex flex-col">
+      <div className="flex items-center justify-between gap-1 mb-1 pb-1 border-b border-[var(--border-subtle)]">
+        <span className="font-journal text-base font-bold leading-none">
           {formatMonthShortName(month)}
         </span>
-        <div className="flex items-center gap-1 text-[10px] font-rounded">
+        <div className="text-[10px] font-rounded">
           {isMonthCleared ? (
             <span className="inline-flex items-center gap-0.5 text-[var(--status-done)] font-semibold">
-              <CheckCircle2 className="w-3 h-3" /> Cleared
+              <CheckCircle2 className="w-2.5 h-2.5" /> Done
             </span>
           ) : (
             <span className="text-[var(--text-muted)]">
-              {monthMissed > 0 ? `${monthMissed} left` : monthRecovered > 0 ? `${monthRecovered} done` : '—'}
+              {monthMissed > 0 ? `${monthMissed} left` : monthRecovered > 0 ? `${monthRecovered}` : '—'}
             </span>
           )}
         </div>
       </div>
 
-      {/* Tiny weekday labels */}
-      <div className="grid grid-cols-7 gap-0.5 text-center text-[9px] text-[var(--text-muted)] mb-1">
+      {/* Compact weekday labels */}
+      <div className="grid grid-cols-7 text-center text-[8px] text-[var(--text-muted)] mb-0.5">
         {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
           <span key={i}>{d}</span>
         ))}
       </div>
 
-      {/* Days with 5 canonical dots (Fajr, Dhuhr, Asr, Maghrib, Isha) */}
-      <div className="grid grid-cols-7 gap-0.5">
+      {/* Compact day cells with 5 clearly visible dots (3 top + 2 bottom) */}
+      <div className="grid grid-cols-7 gap-[1px]">
         {Array.from({ length: firstWeekday }).map((_, i) => (
-          <div key={`pad-${i}`} className="h-9" />
+          <div key={`pad-${i}`} className="h-[26px]" />
         ))}
 
         {Array.from({ length: daysInMonth }).map((_, idx) => {
@@ -99,16 +99,22 @@ const MiniMonthCard: React.FC<{
             return (
               <div
                 key={day}
-                className="h-9 rounded-lg flex flex-col items-center justify-center opacity-25 select-none"
+                className="h-[26px] rounded flex flex-col items-center justify-center opacity-20 select-none"
               >
-                <span className="text-[9px] font-rounded leading-none">{day}</span>
+                <span className="text-[8px] font-rounded leading-none">{day}</span>
               </div>
             );
           }
 
           const codes = record
             ? getDaySlotCodes(record, day)
-            : { fajr: 'u' as SlotCode, dhuhr: 'u' as SlotCode, asr: 'u' as SlotCode, maghrib: 'u' as SlotCode, isha: 'u' as SlotCode };
+            : {
+                fajr: 'u' as SlotCode,
+                dhuhr: 'u' as SlotCode,
+                asr: 'u' as SlotCode,
+                maghrib: 'u' as SlotCode,
+                isha: 'u' as SlotCode,
+              };
 
           const hasMissed =
             codes.fajr === 'm' ||
@@ -123,30 +129,29 @@ const MiniMonthCard: React.FC<{
               type="button"
               onClick={() => onSelectDate(dateKey)}
               aria-label={`Inspect ${dateKey}`}
-              className={`h-9 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              className={`h-[26px] rounded flex flex-col items-center justify-center gap-[1px] transition-colors cursor-pointer ${
                 hasMissed
                   ? 'hover:bg-[var(--status-missed-soft)]'
                   : 'hover:bg-[var(--accent-soft)]'
               }`}
             >
-              <span className="text-[9px] font-rounded font-semibold leading-none text-[var(--text-secondary)]">
+              <span className="text-[8px] font-rounded font-semibold leading-none text-[var(--text-secondary)]">
                 {day}
               </span>
-              {/* 5 dots: 3 top (Fajr, Dhuhr, Asr) + 2 bottom (Maghrib, Isha) for ultra-clean legibility inside mini month */}
-              <span className="flex flex-col items-center gap-[1.5px]">
-                <span className="flex items-center gap-[1.5px]">
+              <span className="flex flex-col items-center gap-[1px]">
+                <span className="flex items-center gap-[1px]">
                   {PRAYER_TYPES.slice(0, 3).map((p) => (
                     <span
                       key={p}
-                      className={`${dotClass(codes[p])} !w-[5px] !h-[5px]`}
+                      className={`${dotClass(codes[p])} !w-[4.5px] !h-[4.5px]`}
                     />
                   ))}
                 </span>
-                <span className="flex items-center gap-[1.5px]">
+                <span className="flex items-center gap-[1px]">
                   {PRAYER_TYPES.slice(3, 5).map((p) => (
                     <span
                       key={p}
-                      className={`${dotClass(codes[p])} !w-[5px] !h-[5px]`}
+                      className={`${dotClass(codes[p])} !w-[4.5px] !h-[4.5px]`}
                     />
                   ))}
                 </span>
@@ -169,7 +174,6 @@ export const YearCalendarSection: React.FC<YearCalendarSectionProps> = ({
   qazaStartDate,
   todayKey,
 }) => {
-  // Lazy-load ONLY the 12 months for this year when expanded!
   const yearMonths = useYearMonths(isExpanded ? yearSummary.year : null);
 
   const monthByNum = useMemo(
@@ -185,28 +189,28 @@ export const YearCalendarSection: React.FC<YearCalendarSectionProps> = ({
         type="button"
         onClick={onToggle}
         aria-expanded={isExpanded}
-        className="w-full p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)]/45 transition-colors cursor-pointer"
+        className="w-full px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)]/45 transition-colors cursor-pointer"
       >
-        <div className="flex items-center gap-3">
-          <span className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
             {isExpanded ? (
-              <ChevronDown className="w-5 h-5" />
+              <ChevronDown className="w-4 h-4" />
             ) : (
-              <ChevronRight className="w-5 h-5" />
+              <ChevronRight className="w-4 h-4" />
             )}
           </span>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-2xl sm:text-3xl font-bold leading-none">
+              <h2 className="text-xl sm:text-2xl font-bold leading-none">
                 {yearSummary.year}
               </h2>
               {isYearCleared && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--status-done-soft)] text-[var(--status-done)]">
-                  <CheckCircle2 className="w-3 h-3" /> Year Cleared
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--status-done-soft)] text-[var(--status-done)]">
+                  <CheckCircle2 className="w-3 h-3" /> Cleared
                 </span>
               )}
             </div>
-            <p className="text-xs text-[var(--text-muted)] mt-1">
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
               {yearSummary.recovered.toLocaleString()} recovered ·{' '}
               {yearSummary.outstanding.toLocaleString()} remaining ·{' '}
               {yearSummary.exempt.toLocaleString()} exempt
@@ -214,15 +218,15 @@ export const YearCalendarSection: React.FC<YearCalendarSectionProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-4 sm:min-w-[220px]">
+        <div className="flex items-center gap-3 sm:min-w-[190px]">
           <div className="flex-1">
-            <div className="flex justify-between text-xs mb-1">
+            <div className="flex justify-between text-[11px] mb-0.5">
               <span className="text-[var(--text-muted)]">Qaza cleared</span>
               <span className="font-rounded font-bold text-[var(--accent-primary)]">
                 {yearSummary.completionPercent}%
               </span>
             </div>
-            <div className="h-2 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
+            <div className="h-1.5 rounded-full bg-[var(--bg-surface-alt)] overflow-hidden">
               <div
                 className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-300"
                 style={{ width: `${Math.min(100, yearSummary.completionPercent)}%` }}
@@ -233,8 +237,8 @@ export const YearCalendarSection: React.FC<YearCalendarSectionProps> = ({
       </button>
 
       {isExpanded && (
-        <div className="p-4 sm:p-5 pt-1 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-alt)]/35">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 pt-3">
+        <div className="p-2.5 sm:p-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-alt)]/35">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
             {Array.from({ length: 12 }, (_, i) => i + 1).map((monthNum) => (
               <MiniMonthCard
                 key={monthNum}

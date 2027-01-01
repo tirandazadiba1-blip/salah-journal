@@ -213,6 +213,133 @@ export const StickerArtwork: React.FC<StickerArtworkProps> = ({
             <circle cx="66" cy="34" r="2.6" fill="#8FB5DC" stroke="#A57724" strokeWidth="1.4" />
           </>
         );
+      case 'first-adhkar':
+        // Soft prayer bead sprig
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#F2F7F4" stroke="#FFFFFF" strokeWidth="5" />
+            <circle cx="48" cy="46" r="18" fill="none" stroke="#6B947C" strokeWidth="2.2" strokeDasharray="1 7" strokeLinecap="round" />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+              <circle
+                key={deg}
+                cx="48"
+                cy="28"
+                r="4"
+                fill="#A8CEB4"
+                stroke="#4D745B"
+                strokeWidth="1.6"
+                transform={`rotate(${deg} 48 46)`}
+              />
+            ))}
+            <path d="M48 64V74M44 71L48 75L52 71" stroke="#C9966B" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
+      case 'morning-light':
+        // Sunrise over gentle hills
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FFF8EB" stroke="#FFFFFF" strokeWidth="5" />
+            <circle cx="48" cy="52" r="14" fill="#F9D57A" stroke="#C18D35" strokeWidth="2.2" />
+            <path d="M48 26V32M31 35L35 39M65 35L61 39M24 52H30M66 52H72" stroke="#D5A044" strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M22 64C32 56 44 56 54 62C61 66 68 62 74 60V72H22V64Z" fill="#9BC297" stroke="#537850" strokeWidth="1.8" />
+          </>
+        );
+      case 'evening-peace':
+        // Dusk lavender sky with crescent & stars
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#F0EEF9" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M54 27C43 29 36 39 38 50C40 60 50 67 61 64C52 62 47 54 47 45C47 37 50 31 54 27Z" fill="#B5A6DF" stroke="#685A99" strokeWidth="2.2" strokeLinejoin="round" />
+            <path d="M62 34L64 38L68 40L64 42L62 46L60 42L56 40L60 38L62 34Z" fill="#F4CF74" />
+            <circle cx="33" cy="36" r="2.2" fill="#8B7EB8" />
+          </>
+        );
+      case 'dhikr-100':
+        // Blooming tulip petals
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FDF3F5" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M48 72V48" stroke="#567D54" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M36 44C36 33 44 26 48 26C52 26 60 33 60 44C60 53 54 58 48 58C42 58 36 53 36 44Z" fill="#EFA8BC" stroke="#AD5E76" strokeWidth="2.2" />
+            <path d="M48 64C40 63 34 57 34 52C40 53 45 58 48 64Z" fill="#9BC297" stroke="#537850" strokeWidth="1.6" />
+          </>
+        );
+      case 'dhikr-500':
+        // Tranquil tasbih loop with tassel
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#EFF6FA" stroke="#FFFFFF" strokeWidth="5" />
+            <ellipse cx="48" cy="44" rx="18" ry="15" fill="none" stroke="#648BB5" strokeWidth="4.5" strokeDasharray="3 5" strokeLinecap="round" />
+            <circle cx="48" cy="60" r="4" fill="#E6B85C" stroke="#9B7228" strokeWidth="1.8" />
+            <path d="M48 64V74M44 74L48 67L52 74" stroke="#648BB5" strokeWidth="2" strokeLinecap="round" />
+          </>
+        );
+      case 'dhikr-1000':
+        // Glowing floral heart
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FFF3F6" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M48 68C48 68 27 55 27 40C27 32 33 27 39 27C43 27 46 29 48 33C50 29 53 27 57 27C63 27 69 32 69 40C69 55 48 68 48 68Z" fill="#E89CB4" stroke="#A6556E" strokeWidth="2.2" />
+            <path d="M48 40L50 45L55 47L50 49L48 54L46 49L41 47L46 45L48 40Z" fill="#FFF8DC" />
+          </>
+        );
+      case 'first-quran':
+        // Open Mushaf on wooden rehal stand
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#F5F2EA" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M25 38C34 34 42 36 48 41C54 36 62 34 71 38V62C62 58 54 60 48 65C42 60 34 58 25 62V38Z" fill="#FFFDF8" stroke="#7A5741" strokeWidth="2.2" strokeLinejoin="round" />
+            <path d="M48 41V65" stroke="#7A5741" strokeWidth="2" />
+            <path d="M35 72L48 65L61 72" stroke="#B68A62" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
+      case 'quran-1h':
+        // Hourglass of golden light
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FAF5EA" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M34 26H62M34 70H62" stroke="#8A633C" strokeWidth="2.6" strokeLinecap="round" />
+            <path d="M37 26C37 38 45 45 48 48C51 45 59 38 59 26H37Z" fill="#F7DC8C" stroke="#8A633C" strokeWidth="2" />
+            <path d="M37 70C37 58 45 51 48 48C51 51 59 58 59 70H37Z" fill="#E8B95B" stroke="#8A633C" strokeWidth="2" />
+          </>
+        );
+      case 'quran-10h':
+        // Radiant crescent over open Quran
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#EFF4FA" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M28 48C36 45 43 47 48 51C53 47 60 45 68 48V67C60 64 53 66 48 70C43 66 36 64 28 67V48Z" fill="#FFFFFF" stroke="#567BA3" strokeWidth="2.2" />
+            <path d="M51 24C44 25 40 31 42 37C44 42 50 45 55 43C50 42 47 38 47 33C47 29 49 26 51 24Z" fill="#F5CE6E" stroke="#AD832B" strokeWidth="1.6" />
+          </>
+        );
+      case 'quran-30h':
+        // Golden Mushaf emblem with laurel
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FCF6E6" stroke="#FFFFFF" strokeWidth="5" />
+            <rect x="31" y="27" width="34" height="42" rx="5" fill="#E5B95C" stroke="#8F6422" strokeWidth="2.2" />
+            <rect x="37" y="34" width="22" height="28" rx="3" fill="#FFF8E2" stroke="#8F6422" strokeWidth="1.6" />
+            <path d="M48 41L50 46L55 48L50 50L48 55L46 50L41 48L46 46L48 41Z" fill="#D59735" />
+          </>
+        );
+      case 'xp-500':
+        // Sparkling botanical gem
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#EEF6EE" stroke="#FFFFFF" strokeWidth="5" />
+            <path d="M48 24L65 42L48 72L31 42L48 24Z" fill="#9AC596" stroke="#4D754B" strokeWidth="2.2" strokeLinejoin="round" />
+            <path d="M31 42H65M48 24L41 42L48 72L55 42L48 24Z" stroke="#4D754B" strokeWidth="1.5" opacity="0.65" />
+          </>
+        );
+      case 'xp-2500':
+        // Radiant sun-star medallion
+        return (
+          <>
+            <circle cx="48" cy="48" r="40" fill="#FDF5E8" stroke="#FFFFFF" strokeWidth="5" />
+            <circle cx="48" cy="48" r="21" fill="#F8D77E" stroke="#AD7E28" strokeWidth="2.2" />
+            <path d="M48 32L52 43L63 47L52 51L48 62L44 51L33 47L44 43L48 32Z" fill="#FFFDF5" stroke="#AD7E28" strokeWidth="1.6" strokeLinejoin="round" />
+          </>
+        );
     }
   };
 

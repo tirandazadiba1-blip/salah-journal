@@ -14,6 +14,8 @@ export interface BackupPreview {
   achievementsCount: number;
   totalOutstanding: number;
   totalRecovered: number;
+  totalXp: number;
+  quranSessionsCount: number;
 }
 
 export type BackupValidationResult =
@@ -31,6 +33,12 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     earnedAchievements,
     balanceSnapshots,
     appMetadata,
+    adhkarLogs,
+    adhkarFavorites,
+    customDhikr,
+    customDhikrLogs,
+    quranSessions,
+    xpTransactions,
   ] = await Promise.all([
     db.profile.get('primary'),
     db.prayerMonths.toArray(),
@@ -41,11 +49,16 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     db.earnedAchievements.toArray(),
     db.balanceSnapshots.toArray(),
     db.appMetadata.toArray(),
+    db.adhkarLogs.toArray(),
+    db.adhkarFavorites.toArray(),
+    db.customDhikr.toArray(),
+    db.customDhikrLogs.toArray(),
+    db.quranSessions.toArray(),
+    db.xpTransactions.toArray(),
   ]);
 
   const nowIso = new Date().toISOString();
 
-  // Record lastBackupAt in local profile without altering user records
   if (profile) {
     await db.profile.put({
       ...profile,
@@ -69,6 +82,12 @@ export async function createBackupPayload(): Promise<BackupPayload> {
       earnedAchievements,
       balanceSnapshots,
       appMetadata,
+      adhkarLogs,
+      adhkarFavorites,
+      customDhikr,
+      customDhikrLogs,
+      quranSessions,
+      xpTransactions,
     },
   };
 }
@@ -78,7 +97,10 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return { ok: false, error: 'This file is not valid JSON. Please choose a Salah Journal backup file.' };
+    return {
+      ok: false,
+      error: 'This file is not valid JSON. Please choose a Salah Journal backup file.',
+    };
   }
 
   if (!parsed || typeof parsed !== 'object') {
@@ -129,7 +151,8 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
     app: 'salah-journal',
     schemaVersion: obj.schemaVersion,
     appVersion: typeof obj.appVersion === 'string' ? obj.appVersion : APP_VERSION,
-    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+    exportedAt:
+      typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     data: {
       profile: data.profile ?? null,
       prayerMonths: data.prayerMonths,
@@ -142,14 +165,22 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
       earnedAchievements: Array.isArray(data.earnedAchievements)
         ? data.earnedAchievements
         : [],
-      balanceSnapshots: Array.isArray(data.balanceSnapshots)
-        ? data.balanceSnapshots
-        : [],
+      balanceSnapshots: Array.isArray(data.balanceSnapshots) ? data.balanceSnapshots : [],
       appMetadata: Array.isArray(data.appMetadata) ? data.appMetadata : [],
+      adhkarLogs: Array.isArray(data.adhkarLogs) ? data.adhkarLogs : [],
+      adhkarFavorites: Array.isArray(data.adhkarFavorites) ? data.adhkarFavorites : [],
+      customDhikr: Array.isArray(data.customDhikr) ? data.customDhikr : [],
+      customDhikrLogs: Array.isArray(data.customDhikrLogs) ? data.customDhikrLogs : [],
+      quranSessions: Array.isArray(data.quranSessions) ? data.quranSessions : [],
+      xpTransactions: Array.isArray(data.xpTransactions) ? data.xpTransactions : [],
     },
   };
 
   const summary = computeQazaSummary(normalizedPayload.data.prayerMonths);
+  const totalXp = (normalizedPayload.data.xpTransactions ?? []).reduce(
+    (acc, t) => acc + t.amount,
+    0
+  );
 
   return {
     ok: true,
@@ -161,20 +192,18 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
       exportedAt: normalizedPayload.exportedAt,
       schemaVersion: normalizedPayload.schemaVersion,
       monthsCount: normalizedPayload.data.prayerMonths.length,
-      transactionsCount: normalizedPayload.data.qazaTransactions.filter((t) => !t.revertedAt).length,
+      transactionsCount: normalizedPayload.data.qazaTransactions.filter((t) => !t.revertedAt)
+        .length,
       exemptionsCount: normalizedPayload.data.exemptions.length,
       achievementsCount: normalizedPayload.data.earnedAchievements.length,
       totalOutstanding: summary.totalOutstanding,
       totalRecovered: summary.totalRecovered,
+      totalXp,
+      quranSessionsCount: (normalizedPayload.data.quranSessions ?? []).length,
     },
   };
 }
 
-/**
- * Atomically replaces all local data with the validated backup payload.
- * Runs inside a single IndexedDB readwrite transaction so any failure rolls back cleanly
- * without erasing or corrupting the user's existing data!
- */
 export async function restoreBackupPayload(payload: BackupPayload): Promise<void> {
   if (payload.app !== 'salah-journal') {
     throw new Error('Invalid backup payload.');
@@ -192,6 +221,12 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
       db.earnedAchievements,
       db.balanceSnapshots,
       db.appMetadata,
+      db.adhkarLogs,
+      db.adhkarFavorites,
+      db.customDhikr,
+      db.customDhikrLogs,
+      db.quranSessions,
+      db.xpTransactions,
     ],
     async () => {
       await Promise.all([
@@ -204,6 +239,12 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         db.earnedAchievements.clear(),
         db.balanceSnapshots.clear(),
         db.appMetadata.clear(),
+        db.adhkarLogs.clear(),
+        db.adhkarFavorites.clear(),
+        db.customDhikr.clear(),
+        db.customDhikrLogs.clear(),
+        db.quranSessions.clear(),
+        db.xpTransactions.clear(),
       ]);
 
       if (payload.data.profile) {
@@ -212,6 +253,10 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
           id: 'primary',
           reducedMotion: Boolean(payload.data.profile.reducedMotion),
           highContrast: Boolean(payload.data.profile.highContrast),
+          dailyQuranGoalMinutes:
+            typeof payload.data.profile.dailyQuranGoalMinutes === 'number'
+              ? payload.data.profile.dailyQuranGoalMinutes
+              : 15,
           backupReminderDays:
             typeof payload.data.profile.backupReminderDays === 'number'
               ? payload.data.profile.backupReminderDays
@@ -220,33 +265,34 @@ export async function restoreBackupPayload(payload: BackupPayload): Promise<void
         });
       }
 
-      if (payload.data.prayerMonths.length > 0) {
+      if (payload.data.prayerMonths.length > 0)
         await db.prayerMonths.bulkPut(payload.data.prayerMonths);
-      }
-      if (payload.data.qazaTransactions.length > 0) {
+      if (payload.data.qazaTransactions.length > 0)
         await db.qazaTransactions.bulkPut(payload.data.qazaTransactions);
-      }
-      if (payload.data.exemptions.length > 0) {
+      if (payload.data.exemptions.length > 0)
         await db.exemptions.bulkPut(payload.data.exemptions);
-      }
-      if (payload.data.historicalAdjustments.length > 0) {
+      if (payload.data.historicalAdjustments.length > 0)
         await db.historicalAdjustments.bulkPut(payload.data.historicalAdjustments);
-      }
-      if (payload.data.goalSettings) {
-        await db.goalSettings.put({
-          ...payload.data.goalSettings,
-          id: 'primary',
-        });
-      }
-      if (payload.data.earnedAchievements.length > 0) {
+      if (payload.data.goalSettings)
+        await db.goalSettings.put({ ...payload.data.goalSettings, id: 'primary' });
+      if (payload.data.earnedAchievements.length > 0)
         await db.earnedAchievements.bulkPut(payload.data.earnedAchievements);
-      }
-      if (payload.data.balanceSnapshots.length > 0) {
+      if (payload.data.balanceSnapshots.length > 0)
         await db.balanceSnapshots.bulkPut(payload.data.balanceSnapshots);
-      }
-      if (payload.data.appMetadata.length > 0) {
+      if (payload.data.appMetadata.length > 0)
         await db.appMetadata.bulkPut(payload.data.appMetadata);
-      }
+      if (payload.data.adhkarLogs && payload.data.adhkarLogs.length > 0)
+        await db.adhkarLogs.bulkPut(payload.data.adhkarLogs);
+      if (payload.data.adhkarFavorites && payload.data.adhkarFavorites.length > 0)
+        await db.adhkarFavorites.bulkPut(payload.data.adhkarFavorites);
+      if (payload.data.customDhikr && payload.data.customDhikr.length > 0)
+        await db.customDhikr.bulkPut(payload.data.customDhikr);
+      if (payload.data.customDhikrLogs && payload.data.customDhikrLogs.length > 0)
+        await db.customDhikrLogs.bulkPut(payload.data.customDhikrLogs);
+      if (payload.data.quranSessions && payload.data.quranSessions.length > 0)
+        await db.quranSessions.bulkPut(payload.data.quranSessions);
+      if (payload.data.xpTransactions && payload.data.xpTransactions.length > 0)
+        await db.xpTransactions.bulkPut(payload.data.xpTransactions);
     }
   );
 }

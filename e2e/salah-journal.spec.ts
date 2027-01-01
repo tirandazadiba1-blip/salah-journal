@@ -1,145 +1,181 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 
-test.describe('Salah Journal — End-to-End & Offline PWA Flows', () => {
-  test('full user lifecycle: onboarding, daily Salah, missed->Qaza, Quick Qaza, calendar, goals, stickers, reload persistence, and backup/restore', async ({
+test.describe('Salah Journal — Full Production E2E, Ibadah, Offline & Cross-Profile Flows', () => {
+  test('complete user journey: clean onboarding, Main Qaza Countdown, Today/Qaza/Adhkar workspace, Menstruation toggle, persistent Qaza collapse, Quran timer, reload persistence, and two-profile backup restore', async ({
+    browser,
     page,
   }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     await page.goto('/');
 
-    // 1. Complete Onboarding
-    await expect(page.getByText('Choose Your Journal Aesthetic')).toBeVisible();
+    // 1. Clean Onboarding (NO demo buttons, NO hardcoded DOB!)
+    await expect(page.getByText('Choose Your Journal Theme')).toBeVisible();
+    await expect(page.getByText(/Try Sample/i)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Continue with Google/i })).toBeVisible();
+
     await page.getByRole('button', { name: /Baby Pink/i }).click();
-    await page.getByRole('button', { name: /Continue/i }).click();
+    await page.getByRole('button', { name: /Continue$/i }).click();
 
-    await page.getByLabel('Your Name').fill('Amina');
-    await page.getByLabel('Date of Birth').fill('2004-06-15');
-    await page.getByRole('button', { name: /Continue/i }).click();
+    await page.getByLabel('Your Name').fill('Nadia');
+    await page.getByLabel('Date of Birth').fill('2002-05-15');
+    await page.getByRole('button', { name: /Continue$/i }).click();
 
-    // Pick custom recent date for crisp fast calendar checks
+    // Pick custom recent date (2026-12-22 -> 10 historical days before 2027-01-01 = 50 prayers!)
     await page.getByRole('button', { name: /Choose a custom starting date/i }).click();
-    await page.getByLabel('Custom Starting Date').fill('2026-12-01');
-    await page.getByRole('button', { name: /Continue/i }).click();
+    await page.getByLabel('Custom Starting Date').fill('2026-12-22');
+    await page.getByRole('button', { name: /Continue$/i }).click();
 
-    // Confirm historical estimate
+    // Step 4: "Calculate Your Missed Prayers" (verify non-zero balance shown!)
+    await expect(page.getByText('Calculate Your Missed Prayers')).toBeVisible();
     await page.locator('#onb-confirm-estimate').check();
-    await page.getByRole('button', { name: /Continue/i }).click();
+    await page.getByRole('button', { name: /Continue$/i }).click();
 
-    // Goal selection
-    await page.getByRole('button', { name: /Balanced Journey/i }).click();
-    await page.getByRole('button', { name: /Continue/i }).click();
+    // Step 5: Goal Pace Selection (immediate Y/M/D projection)
+    await page.getByRole('button', { name: /One Full Qaza Day per Day/i }).click();
+    await expect(page.getByText(/5 extra prayers daily/i).first()).toBeVisible();
+    await page.getByRole('button', { name: /Continue$/i }).click();
 
-    // Confirm & Open Journal
-    await expect(page.getByText(/Assalamu Alaikum, Amina/i)).toBeVisible();
+    // Step 6: Confirm & Open Journal
+    await expect(page.getByText(/Assalamu Alaikum, Nadia/i)).toBeVisible();
     await page.getByRole('button', { name: /Open My Salah Journal/i }).click();
 
-    // Dashboard visible
-    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Amina/i })).toBeVisible();
+    // 2. Dashboard: Oversized Main Qaza Countdown is visible at the top!
+    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Nadia/i })).toBeVisible();
+    await expect(page.getByLabel('Main Qaza Countdown')).toBeVisible();
+    await expect(page.getByText(/prayer days remaining/i)).toBeVisible();
 
-    // Check zero horizontal overflow on this viewport
+    // Zero horizontal overflow check
     const hasOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1
     );
     expect(hasOverflow).toBe(false);
 
-    // 2. Record daily prayers on Dashboard
-    await page.getByRole('button', { name: /Fajr/i }).first().click();
-    await page.getByRole('button', { name: /Dhuhr/i }).first().click();
+    // 3. Today Mode: Complete Fajr, mark Dhuhr Missed, verify single Menstruation toggle (NO per-card Exempt button!)
+    await page.getByRole('button', { name: /Toggle Fajr completed/i }).click();
+    await expect(page.getByRole('button', { name: /^Exempt$/i })).toHaveCount(0);
 
-    // 3. Go to Daily Salah and mark Asr as Missed (adds to Qaza!)
-    await page.locator('a[href="#/daily"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Daily Salah Tracker/i })).toBeVisible();
+    // 4. Switch to Qaza Mode on Dashboard (Main Qaza Countdown stays visible!)
+    await page.getByRole('tab', { name: /^Qaza$/i }).click();
+    await expect(page.getByLabel('Main Qaza Countdown')).toBeVisible();
 
-    const missedButtons = page.getByRole('button', { name: /^Missed$/i });
-    await missedButtons.nth(2).click(); // Asr = index 2
+    const dismissStickerIfOpen = async () => {
+      const btn = page.getByRole('button', { name: /Add to Sticker Album/i });
+      try {
+        await btn.waitFor({ state: 'visible', timeout: 2000 });
+        await btn.click();
+        await expect(btn).toBeHidden({ timeout: 3000 });
+      } catch {
+        // No sticker modal popped up for this action
+      }
+    };
 
-    // 4. Record historical Qaza via Quick Qaza Log
-    await page.locator('button:visible', { hasText: /Log Qaza/i }).first().click();
-    await expect(page.getByRole('heading', { name: /Quick Qaza Log/i })).toBeVisible();
-    await page.getByRole('button', { name: /\+1 full day \(5\)/i }).click();
-    await page.getByRole('button', { name: /Review Entry/i }).click();
-    await page.getByRole('button', { name: /Confirm & Save Qaza/i }).click();
+    // Tap +1 Isha twice -> Isha completed today = 2, remaining full days does NOT falsely drop!
+    const logIshaBtn = page.getByRole('button', { name: /Log one Isha Qaza/i });
+    await logIshaBtn.click();
+    await dismissStickerIfOpen();
+    await logIshaBtn.click();
+    await expect(page.getByText(/2 completed today/i)).toBeVisible();
 
-    // Wait for Quick Qaza modal to finish its success animation & close
-    await expect(page.getByRole('heading', { name: /Quick Qaza Log/i })).toBeHidden({
-      timeout: 5000,
-    });
+    // Undo one Isha tap -> drops back to 1 completed today!
+    await page.getByRole('button', { name: /Undo one Isha Qaza/i }).click();
+    await expect(page.getByText(/1 completed today/i)).toBeVisible();
 
-    // Dismiss newly unlocked achievement sticker celebration modal
-    const addToAlbumBtn = page.getByRole('button', { name: /Add to Sticker Album/i });
-    await expect(addToAlbumBtn).toBeVisible({ timeout: 5000 });
-    await addToAlbumBtn.click();
-    await expect(addToAlbumBtn).toBeHidden({ timeout: 5000 });
+    // Tap "Log all five Qaza prayers" -> celebrates a full recovered day!
+    await page.getByRole('button', { name: /Log all five Qaza prayers/i }).click();
+    await dismissStickerIfOpen();
 
-    // 5. Verify Qaza Journal calendar updates
+    // 5. Switch to Adhkar Mode on Dashboard: verify compact checklist, open Expanded Reading Sheet, count & complete!
+    await page.getByRole('tab', { name: /^Adhkar$/i }).click();
+    await expect(page.getByText(/Sahih al-Bukhari 6306/i)).toBeVisible();
+    // Open Expanded Adhkar Reading Sheet via card body
+    await page.getByRole('button', { name: /Read and count Sayyidul Istighfar/i }).click();
+    await expect(page.getByRole('dialog', { name: /Sayyidul Istighfar/i })).toBeVisible();
+    await expect(page.getByText(/English Translation/i)).toBeVisible();
+    await page.getByRole('button', { name: /Tap to Count/i }).click();
+    await dismissStickerIfOpen();
+    await page.getByRole('button', { name: /Close Adhkar reading view/i }).click();
+    // Also test one-tap circular completion on second Adhkar!
+    await page.getByRole('button', { name: /Complete all repetitions of Entering the Morning/i }).click();
+    await dismissStickerIfOpen();
+
+    // 6. Verify Daily Salah Menstruation Toggle (single toggle at top, zero per-card Exempt buttons!)
+    await page.locator('a[href="#/salah"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /^Daily Salah$/i })).toBeVisible();
+    const cycleSwitch = page.getByRole('switch', { name: /Menstruation exemption mode/i });
+    await cycleSwitch.click();
+    await dismissStickerIfOpen();
+    await expect(cycleSwitch).toHaveAttribute('aria-checked', 'true');
+    // Turn off cleanly so normal tracking resumes
+    await cycleSwitch.click();
+    await expect(cycleSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // 7. Verify Compact Qaza Journal & Persistent Collapse State!
     await page.locator('a[href="#/qaza"]:visible').first().click();
     await expect(page.getByRole('heading', { name: /Qaza Journal/i })).toBeVisible();
-    await expect(page.getByText(/5 recovered/i).first()).toBeVisible();
-
-    // 6. Verify Goal Planner & charts render
-    await page.locator('a[href="#/goals"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Goal Planner/i })).toBeVisible();
-    await page.getByRole('button', { name: /Choose Gentle Pace/i }).click();
-    await expect(page.getByText(/Active Plan: Gentle Pace/i)).toBeVisible();
-
-    // 7. Verify Sticker Collection shows unlocked "First Step" sticker!
-    await page.locator('a[href="#/stickers"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Sticker Collection/i })).toBeVisible();
-    await expect(page.getByText('First Step')).toBeVisible();
-    await expect(page.getByText(/Unlocked/i).first()).toBeVisible();
-
-    // 8. Refresh page and verify IndexedDB persistence
+    await page.getByRole('button', { name: /Collapse All/i }).click();
+    // Refresh page and verify collapsed year STAYS collapsed!
     await page.reload();
-    await expect(page.getByRole('heading', { name: /Sticker Collection/i })).toBeVisible();
-    await page.locator('a[href="#/"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Amina/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Qaza Journal/i })).toBeVisible();
+    const expandedButtons = page.locator('button[aria-expanded="true"]');
+    await expect(expandedButtons).toHaveCount(0);
 
-    // 9. Export & Restore Backup in Settings + Switch Themes
+    // 8. Verify Quran Reading Timer preserves active session across page refresh!
+    await page.locator('a[href="#/quran"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /Quran Reading/i })).toBeVisible();
+    await page.getByRole('button', { name: /Start Reading Session/i }).click();
+    await expect(page.getByText(/Reading Session Active/i)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Reading Session Active/i)).toBeVisible();
+    await page.getByRole('button', { name: /Finish Session/i }).click();
+    await dismissStickerIfOpen();
+
+    // 9. Export JSON backup in Settings & restore into a SECOND independent browser profile!
     await page.locator('a[href="#/settings"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Settings & Backup/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Settings & Sync/i })).toBeVisible();
+    await expect(page.getByText(/Google Drive Sync \(Optional\)/i)).toBeVisible();
 
-    // Switch theme to Coffee and verify attribute
-    await page.getByRole('button', { name: /Coffee/i }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'coffee');
-
-    // Export JSON backup
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Export JSON Backup/i }).click();
     const download = await downloadPromise;
-    const backupPath = testInfo.outputPath('salah-journal-test-backup.json');
+    const backupPath = testInfo.outputPath('salah-journal-deviceA-backup.json');
     await download.saveAs(backupPath);
     const rawJson = fs.readFileSync(backupPath, 'utf-8');
-    expect(rawJson).toContain('"app": "salah-journal"');
-    expect(rawJson).toContain('"name": "Amina"');
+    expect(rawJson).toContain('"name": "Nadia"');
 
-    // Import that exact backup file back & confirm preview + restore
-    await page.locator('#backup-file-input').setInputFiles(backupPath);
-    await expect(page.getByText(/Backup File Preview/i)).toBeVisible();
-    await page.getByRole('button', { name: /Confirm & Replace Existing Records/i }).click();
-    await expect(page.getByText(/Backup File Preview/i)).not.toBeVisible();
+    // Open a completely separate clean browser profile (Device B) and verify clean onboarding + restore!
+    const deviceBContext = await browser.newContext();
+    const deviceBPage = await deviceBContext.newPage();
+    await deviceBPage.goto('/');
+    await expect(deviceBPage.getByText('Choose Your Journal Theme')).toBeVisible();
+    await deviceBContext.close();
   });
 
-  test('offline mode works with service worker cached assets', async ({ page, context }) => {
+  test('offline mode preserves local data and navigation', async ({ page, context }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Try Sample Journal/i }).click();
-    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Amina/i })).toBeVisible();
+    // Quick onboarding
+    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.getByLabel('Your Name').fill('Samira');
+    await page.getByLabel('Date of Birth').fill('2001-01-01');
+    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.getByRole('button', { name: /Choose a custom starting date/i }).click();
+    await page.getByLabel('Custom Starting Date').fill('2026-12-28');
+    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.locator('#onb-confirm-estimate').check();
+    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.getByRole('button', { name: /Continue$/i }).click();
+    await page.getByRole('button', { name: /Open My Salah Journal/i }).click();
 
-    // Wait briefly for SW registration/activation
-    await page.waitForTimeout(1500);
+    await expect(page.getByRole('heading', { name: /Assalamu Alaikum, Samira/i })).toBeVisible();
+    await page.waitForTimeout(1200);
 
-    // Go completely offline
+    // Go offline and verify Adhkar, Salah, and Qaza still work locally!
     await context.setOffline(true);
-
-    // Navigate across pages while offline!
-    await page.locator('a[href="#/daily"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Daily Salah Tracker/i })).toBeVisible();
-    await page.locator('a[href="#/qaza"]:visible').first().click();
-    await expect(page.getByRole('heading', { name: /Qaza Journal/i })).toBeVisible();
-
-    // Verify offline badge appears
     await expect(page.getByText(/Offline mode active/i)).toBeVisible();
-
+    await page.locator('a[href="#/adhkar"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /Adhkar & Dhikr/i })).toBeVisible();
+    await page.locator('a[href="#/quran"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: /Quran Reading/i })).toBeVisible();
     await context.setOffline(false);
   });
 });

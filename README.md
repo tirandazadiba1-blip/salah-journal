@@ -1,96 +1,41 @@
-# Salah Journal — Offline Salah & Qaza Tracker
+# Salah Journal — Offline Salah, Qaza, Adhkar & Quran Tracker
 
-A calm, aesthetic, privacy-first digital journal for daily Salah tracking and historical Qaza recovery — built as an installable Progressive Web App (PWA) tailored for Apple iPad, mobile phones, and desktop browsers.
+A calm, ad-free, privacy-first digital journal for daily Salah tracking, Qaza recovery, verified daily Adhkar, Custom Dhikr Tasbih, and Quran reading — built as an installable Progressive Web App (PWA) for iPad, iPhone, Android, and desktop browsers.
 
 **Live App (GitHub Pages):** https://tirandazadiba1-blip.github.io/salah-journal/
 
-> **100% Private & Offline-First:** Zero accounts, zero backend servers, zero analytics, and zero cloud tracking. All prayers, historical estimates, exemption periods, and collectible stickers stay strictly inside your device's local IndexedDB storage.
+> **Private, Offline-First & Permanently Ad-Free:** Works 100% locally in your device's IndexedDB with automatic saving on every tap. Optional client-side AES-256-GCM encrypted Google Drive synchronization (`drive.file` scope only) lets you sync privately across your own devices using your personal `Salah Journal` Drive folder. Zero developer servers, zero analytics, zero ads, and zero paywalls.
 
 ---
 
-## Highlights & Features
+## Core Features
 
-- **Four Full Aesthetic Themes:** Switch anytime between **Matcha** (botanical garden), **Baby Pink** (soft journal with bows & florals), **Baby Blue** (dreamy sky with clouds, moons & stars), and **Coffee** (cozy warm minimalist) without altering your data.
-- **Thoughtful 6-Step Onboarding:** Live theme previews, personal profile & automatic age calculation, Qaza starting date options (7th birthday, 10th birthday, or custom date with a gentle disclaimer that age selection is a personal tracking assumption), non-assumptive historical estimation with private exemption periods, and goal selection.
-- **Daily Salah Tracker:** One-tap completion for Fajr, Dhuhr, Asr, Maghrib, and Isha with four statuses (`Pending`, `Completed`, `Missed`, `Exempt`), undo support, end-of-day review for unresolved days, weekly & monthly history, and automatic Qaza balance synchronization.
-- **Qaza Journal (Signature Historical Calendar):** Expandable year-by-year lazy-loaded calendar from your starting date to today. Each day displays five canonical accessible dots (`Fajr · Dhuhr · Asr · Maghrib · Isha`) with distinct shapes beyond color alone (hollow ring = outstanding Qaza, solid circle = completed, crossed square = exempt, neutral dot = unclassified). Tap any day for individual prayer corrections.
-- **Quick Qaza Logging:** Log multiple prayer categories in one reviewable action, automatically matching the oldest outstanding Qaza slots first, preventing negative balances, and recording undoable completion transactions.
-- **Offline Intelligent Goal Planner & Analytics:** Deterministic local projections for Gentle, Balanced, Accelerated, Custom (total or per-prayer), and Target Date / Timeline (1, 2, 5, 10 years) plans. Accounts for uneven remaining balances across prayer types and updates live alongside theme-aware Recharts analytics.
-- **Collectible Sticker Album:** 13 original illustrated SVG achievements (*First Step*, *Little Bloom*, *Growing Faith*, *Shining Star*, *Flourishing Garden*, *Full Bloom*, *Golden Journey*, *Peaceful Day*, *Consistent Week*, *Monthly Milestone*, *Completed Chapter*, *Year of Progress*, *Journey Complete*). Earned stickers are never revoked if a prayer is missed later.
-- **Mandatory JSON Backup & Restore:** Export complete backups, validate schema versions, preview imported records before replacing local data, and restore inside an atomic IndexedDB transaction with automatic rollback on failure.
-- **Installable iPad PWA:** Standalone home-screen web app with locally bundled typography (`@fontsource`), custom icons, safe-area support, and Workbox offline app-shell caching.
-
----
-
-## Screenshots
-
-*All screenshots below use fictional sample data ("Amina").*
-
-| iPad Landscape — Matcha Dashboard | iPad Landscape — Qaza Journal |
-| --- | --- |
-| ![Dashboard Matcha iPad](docs/screenshots/dashboard-matcha-ipad.png) | ![Qaza Journal iPad](docs/screenshots/qaza-journal-ipad.png) |
-
-| Goal Planner & Analytics | Sticker Collection — Baby Pink |
-| --- | --- |
-| ![Goal Planner iPad](docs/screenshots/goal-planner-ipad.png) | ![Sticker Collection Baby Pink](docs/screenshots/stickers-babypink-ipad.png) |
-
-| iPad Portrait — Baby Blue | Mobile — Coffee Theme |
-| --- | --- |
-| ![Dashboard Baby Blue Portrait](docs/screenshots/dashboard-babyblue-portrait.png) | ![Dashboard Coffee Mobile](docs/screenshots/dashboard-coffee-mobile.png) |
+- **Signature Main Qaza Countdown:** Oversized remaining prayer days countdown at the top of the Home Dashboard — counts exact historical and current dates with at least one remaining Qaza prayer, shows all 5 prayer-specific balances, partial progress, full days recovered today, and celebrates every cleared full day.
+- **Unified Daily Ibadah Workspace (`Today` · `Qaza` · `Adhkar`):**
+  - **Today Mode:** Five daily Salah prayers, one-tap **Menstruation** toggle (auto-exempts remaining prayers across days without affecting Qaza or streaks, preserves already completed prayers, awards +5 daily check-in XP), and clean Pending/Done/Missed controls.
+  - **Qaza Mode:** Direct one-tap `+1` and `−` undo counters for Fajr, Dhuhr, Asr, Maghrib, and Isha plus **Log all five Qaza prayers**, automatically filling your oldest outstanding historical calendar dots.
+  - **Adhkar Mode:** Compact checklist with circular one-tap completion controls and an **Expanded Adhkar Reading Sheet** (bottom sheet on mobile, dialog on iPad/desktop) with adjustable Arabic text size, transliteration, translation, verified Hadith link, and pinned counter.
+- **Strict Religious Content Accuracy:** Every built-in Adhkar and Sunnah remembrance is sourced exclusively from **Sahih al-Bukhari** and **Sahih Muslim** (with Quranic verses verified directly against the Quran), including diacritized Arabic, transliteration, translation, exact reference numbers, direct `sunnah.com` links, and narration-backed repetition counts only.
+- **Custom Dhikr & Digital Tasbih:** Unlimited personal Dhikr counters (clearly separated from verified Hadith counts) with a full-focus circular Digital Tasbih counter.
+- **Quran Reading Timer:** Timestamp-based reading session timer (Start, Pause, Resume, Finish) that preserves active sessions across page refreshes or app minimization, editable duration logs, Surah/Ayah notes, daily reading goal, and weekly history chart.
+- **Compact Qaza Journal & Goal Planner:** Expandable lazy-loaded year sections with persistent collapse state, compact 12-month 5-dot grids, individual day editing, and transparent offline goal projections showing exact remaining years, months, and days.
+- **Unified Habit XP, Peaceful Levels & 25 Collectible Stickers:** Auto-saved XP ledger (Salah, Qaza, Adhkar, Custom Dhikr, Quran reading, daily self-care check-in) progressing from *Little Seed* to *Radiant Garden*, with 25 original SVG stickers. XP is explicitly presented as a habit-tracking metric only.
+- **Optional Encrypted Google Drive Sync & JSON Backup:** Sign in with Google (`drive.file` scope) to sync an AES-256-GCM encrypted backup inside your personal `Salah Journal` folder with conflict-safe cross-device merging, plus manual JSON export/import anytime.
+- **Four Full Aesthetic Themes:** **Matcha**, **Baby Pink**, **Baby Blue**, and **Coffee** — switch anytime without modifying records.
 
 ---
 
 ## Technology Stack
 
 - **Frontend:** React 19, TypeScript (strict mode), Vite 6, Tailwind CSS v4
-- **Local Persistence:** IndexedDB via Dexie.js (`dexie`, `dexie-react-hooks`) with schema versioning & migrations
-- **State & Routing:** Zustand + React Router (`HashRouter` for seamless GitHub Pages support)
-- **Visualizations & UI:** Recharts, Lucide React, Motion (`motion/react`), locally bundled `@fontsource` fonts
-- **Dates & PWA:** `date-fns` (timezone-safe local calendar keys), `vite-plugin-pwa` (Workbox)
-- **Testing & CI/CD:** Vitest, React Testing Library, `fake-indexeddb`, Playwright (Chromium, WebKit, iPad & Mobile viewports), GitHub Actions, GitHub Pages
+- **Local Persistence & Sync:** IndexedDB via Dexie.js (schema v3 with safe v1 → v2 → v3 migrations), Web Crypto API (`AES-GCM-256` + `PBKDF2-SHA256`), Google Identity Services OAuth 2.0 + Drive v3 (`drive.file`)
+- **State, Routing & Charts:** Zustand, React Router (`HashRouter`), Recharts, Lucide React, Motion (`motion/react`), locally bundled `@fontsource` fonts
+- **Dates & PWA:** `date-fns`, `vite-plugin-pwa` (Workbox offline app-shell caching)
+- **Testing & CI/CD:** Vitest, React Testing Library, `fake-indexeddb`, Playwright (Desktop Chrome, Desktop Edge, WebKit iPad Portrait, WebKit iPad Landscape, Mobile), GitHub Actions, GitHub Pages
 
 ---
 
-## Architecture Overview
-
-```text
-src/
-├── components/
-│   ├── artwork/        # Original SVG theme motifs & 13 collectible stickers
-│   └── layout/         # Responsive collapsible sidebar + mobile tab shell
-├── db/                 # Dexie IndexedDB schema & version migrations
-├── domain/             # Strict TypeScript domain models & canonical prayer types
-├── features/
-│   ├── dashboard/      # Daily hub, quick actions, consistency & trend preview
-│   ├── daily/          # Daily Salah tracker, End-of-Day review, weekly/monthly views
-│   ├── goals/          # Offline Qaza goal planner & Recharts analytics suite
-│   ├── onboarding/     # 6-step guided setup & optional sample journal loader
-│   ├── qaza/           # Lazy-loaded year/month Qaza Journal, day editor, Quick Qaza modal
-│   ├── settings/       # Profile, themes, start date previewer, exemptions, backup/restore
-│   └── stickers/       # Collectible sticker album with progress indicators
-├── hooks/              # Reactive Dexie live-query hooks
-├── services/           # Pure calculation engines + atomic transactional DB services
-├── state/              # Lightweight Zustand UI store
-├── styles/             # Theme CSS custom properties, safe areas, accessible dots
-├── themes/             # Theme definitions & chart color palettes
-├── tests/              # Vitest unit & integration tests
-└── utils/              # Timezone-safe YYYY-MM-DD local calendar & leap-year helpers
-```
-
-### Compact Decades-Scale Storage Model
-
-To support decades of historical prayer records effortlessly on iPad browsers, Salah Journal packs each calendar month (`YYYY-MM`) into a compact `PrayerMonthRecord` with a fixed-length slot string (`daysInMonth × 5`) plus cached per-prayer summary counts (`missed`, `recovered`, `dailyDone`, `exempt`, `unclassified`). This keeps 30+ years of daily records under ~100 KB, makes balance aggregation O(months), prevents duplicate prayer entries structurally, and allows the Qaza Journal to lazy-load only expanded years.
-
----
-
-## Local Development
-
-### Prerequisites
-
-- Node.js 20+
-- npm 10+
-
-### Setup & Run
+## Local Development & Testing
 
 ```bash
 git clone https://github.com/tirandazadiba1-blip/salah-journal.git
@@ -99,57 +44,36 @@ npm install
 npm run dev
 ```
 
-### Production Build & Local Preview
+### Run All Verification Checks
 
 ```bash
-npm run build
-npm run preview
+npm run typecheck      # Strict TypeScript check
+npm test               # 29 Vitest unit & integration tests
+npm run build          # Production PWA build + Workbox service worker
+npx playwright test    # 10 E2E & offline tests across Chrome, Edge, iPad & Mobile
 ```
 
 ---
 
-## Running Tests
+## Installing on iPad, iPhone & Android
 
-```bash
-# TypeScript strict check
-npm run typecheck
-
-# Unit & integration tests (Vitest + React Testing Library + fake-indexeddb)
-npm test
-
-# End-to-end tests across Chromium, iPad Portrait, iPad Landscape & Mobile
-npm run build
-npx playwright test
-```
-
----
-
-## Installing on iPad (Safari Offline PWA)
-
-1. Open the deployed HTTPS URL using **Safari** on your iPad.
-2. Tap the **Share** button in the Safari toolbar.
+### iPad & iPhone (Safari)
+1. Open **https://tirandazadiba1-blip.github.io/salah-journal/** in **Safari**.
+2. Tap **Share**.
 3. Select **Add to Home Screen**.
-4. Enable **Open as Web App** if shown.
-5. Tap **Add**.
+4. Enable **Open as Web App** if shown and tap **Add**.
 
-Once opened at least once online so the service worker finishes caching the app shell and local fonts, all core features work with **Airplane Mode enabled**.
-
----
-
-## Privacy & Local Storage
-
-- All personal data (name, date of birth, prayer logs, historical estimates, exemption periods, goals, and achievements) is stored strictly in your browser's local **IndexedDB**.
-- Nothing is transmitted to GitHub, analytics platforms, or external APIs.
-- Anyone visiting the public GitHub Pages URL gets their own completely isolated local journal on their device.
-- **Important:** Because mobile browsers can occasionally evict storage if a device runs low on space or browser history is cleared, use **Settings → Backup & Restore → Export JSON Backup** regularly to save a copy to your iPad Files app. Backup files contain personal information in readable JSON — store them privately.
+### Android & Desktop (Chrome / Edge)
+1. Open **https://tirandazadiba1-blip.github.io/salah-journal/** in **Chrome** or **Edge**.
+2. Tap the browser menu (**⋮**) or install icon and select **Install app**.
 
 ---
 
-## Known Limitations
+## Privacy & Security
 
-- **No Automatic Cloud Sync:** By design for zero-cost privacy, data does not sync automatically between devices. Use JSON export/import to move between devices.
-- **iOS/iPadOS PWA Prompts:** Safari on iPadOS does not support Chromium's `beforeinstallprompt` banner; installation uses Safari's built-in **Share → Add to Home Screen** flow.
-- **Real-Device Verification:** Automated Playwright Chromium/WebKit tests verify layout, persistence, and offline caching in emulated viewports, which does not replace final real-device Safari installation and airplane-mode testing on a physical iPad.
+- All personal data is saved automatically to your browser's local **IndexedDB**.
+- Optional Google Drive sync uses only the restricted `drive.file` scope (accessing only files created by Salah Journal inside your own private `Salah Journal` Drive folder) and encrypts your data client-side with AES-256-GCM before upload.
+- Never stores secrets, passwords, or personal user records in the repository.
 
 ---
 
